@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-ssr/
+*.local
+.env
+.env.*
+!.env.example
+*.jar
+*.zip
+*.bdm.json
+.DS_Store
+Thumbs.db
+*.log
+.vite/
+coverage/
+playwright-report/
+test-results/

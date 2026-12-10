@@ -1,0 +1,75 @@
+# Block Display Maker
+
+A static, browser-based scene editor for Minecraft Java **block displays** and **item displays**.
+
+Design a scene, move/rotate/scale displays with a gizmo, and export `/summon` commands that reproduce
+the scene in game.
+
+> **Status: early UI scaffold.** The editor shell, 3D viewport, transform gizmo, outliner, inspector,
+> palette, undo/redo, autosave, and command export are working with placeholder block textures.
+> Official Mojang assets, custom textures, and resource-pack generation are still planned.
+
+## Stack
+
+- **TypeScript** (strict)
+- **Vue 3** + Composition API + Pinia
+- **Three.js** (WebGL2; WebGPU planned as an optional backend)
+- **Vite**
+
+## Development
+
+Requires **Node.js 22+**.
+
+```powershell
+npm install
+npm run dev
+```
+
+Then open the URL Vite prints (usually `http://localhost:5173`).
+
+```powershell
+npm run typecheck   # vue-tsc
+npm run build       # typecheck + production build
+npm run preview     # preview the production build
+```
+
+On Windows, if PowerShell blocks `npm.ps1`, use `npm.cmd` instead.
+
+## Current features
+
+- Block Display and Item Display objects
+- Add / select / duplicate / delete / rename / hide / lock
+- Move, rotate, and scale gizmos with 1/16 block and 15° snapping
+- Numeric inspector with YXZ Euler rotation
+- Outliner with content previews
+- Searchable block and item palettes (starter catalog)
+- Undo/redo, keyboard shortcuts, autosave to `localStorage`
+- Export `summon` commands and `.mcfunction`
+- 26.4 `{id, properties}` and 1.21.x `{Name, Properties}` block-state serialization
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| `W` / `E` / `R` | Move / rotate / scale tool |
+| `F` | Frame selection |
+| `G` | Toggle grid |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
+| `Ctrl+D` | Duplicate |
+| `Delete` | Delete selection |
+| `Esc` | Deselect |
+
+## Deployment
+
+Pushing to `main` runs `.github/workflows/deploy.yml` and publishes `dist/` to GitHub Pages.
+In the repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**.
+
+## Legal
+
+This project is not an official Minecraft product. It is not approved by or associated with Mojang or
+Microsoft. Minecraft is a trademark of Mojang Synergies AB.
+
+The site does not host or redistribute Minecraft assets. In the planned asset pipeline, the user's
+browser downloads the official client jar from Mojang after accepting the EULA.
+
+See [`PLAN.md`](./PLAN.md) for the full architecture and roadmap.
