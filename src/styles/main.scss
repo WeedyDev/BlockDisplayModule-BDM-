@@ -17,9 +17,9 @@
   --text-dim: #a2aab8;
   --text-faint: #6f7887;
 
-  --accent: #ffb454;
-  --accent-strong: #ffc76e;
-  --accent-soft: rgba(255, 180, 84, 0.12);
+  --accent: #8ce89d;
+  --accent-strong: #aef5bb;
+  --accent-soft: rgba(140, 232, 157, 0.12);
   --danger: #ff7a7a;
 
   --font-ui: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
@@ -69,7 +69,7 @@ button:disabled {
 }
 
 ::selection {
-  color: #1a1409;
+  color: #0e2013;
   background: var(--accent);
 }
 
@@ -105,15 +105,26 @@ button:disabled {
   width: 100%;
   height: 100vh;
   height: 100dvh;
-  grid-template-columns: 264px minmax(0, 1fr) 302px;
-  grid-template-rows: 46px minmax(0, 1fr) 208px 25px;
+  grid-template-columns: var(--outliner-width, 232px) minmax(0, 1fr) var(--right-width, 312px);
+  grid-template-rows: 46px minmax(0, 1fr) 25px;
   grid-template-areas:
     'topbar topbar topbar'
-    'outliner viewport inspector'
-    'palette palette palette'
+    'outliner viewport right'
     'statusbar statusbar statusbar';
   overflow: hidden;
   background: var(--bg-0);
+}
+
+body.resizing-x,
+body.resizing-x * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.resizing-y,
+body.resizing-y * {
+  cursor: row-resize !important;
+  user-select: none !important;
 }
 
 .sr-only {
@@ -145,13 +156,13 @@ button:disabled {
 }
 
 .primary-button {
-  color: #201708;
-  background: linear-gradient(180deg, #ffc36a, #f0a43c);
-  border: 1px solid rgba(255, 220, 165, 0.35);
-  box-shadow: 0 2px 8px rgba(240, 164, 60, 0.2);
+  color: #0e2013;
+  background: linear-gradient(180deg, #a9f0b8, #7edb92);
+  border: 1px solid rgba(190, 255, 205, 0.35);
+  box-shadow: 0 2px 8px rgba(100, 220, 130, 0.2);
 
   &:hover:not(:disabled) {
-    background: linear-gradient(180deg, #ffd089, #f5b04d);
+    background: linear-gradient(180deg, #bcf7c8, #8ce6a1);
   }
 }
 
@@ -226,17 +237,7 @@ button:disabled {
   min-height: 0;
 }
 
-@media (max-width: 1120px) {
-  .app-shell {
-    grid-template-columns: 232px minmax(0, 1fr) 276px;
-  }
-}
-
 @media (max-width: 940px) {
-  .app-shell {
-    grid-template-columns: 212px minmax(0, 1fr) 0;
-  }
-
   .inspector {
     display: none;
   }

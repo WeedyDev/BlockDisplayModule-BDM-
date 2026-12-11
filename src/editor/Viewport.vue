@@ -2,9 +2,11 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Box, Camera, House, Maximize, MousePointer2, Package, Sparkles } from '@lucide/vue'
 import { useProjectStore } from '../state/project'
+import { useAssetsStore } from '../minecraft/assets'
 import { SceneManager } from './SceneManager'
 
 const store = useProjectStore()
+const assets = useAssetsStore()
 const host = ref<HTMLDivElement | null>(null)
 let manager: SceneManager | null = null
 
@@ -40,6 +42,11 @@ watch(
 watch(
   () => store.focusNonce,
   () => manager?.focusSelection(),
+)
+
+watch(
+  () => assets.revision,
+  () => manager?.sync(),
 )
 
 function setView(view: ViewPreset) {
@@ -203,7 +210,7 @@ function toggleProjection() {
     height: 6px;
     border-radius: 50%;
     background: var(--accent);
-    box-shadow: 0 0 8px rgba(255, 180, 84, 0.7);
+    box-shadow: 0 0 8px rgba(140, 232, 157, 0.7);
   }
 
   .separator {
@@ -270,7 +277,7 @@ function toggleProjection() {
   border-radius: 11px;
   color: var(--accent);
   background: var(--accent-soft);
-  border: 1px solid rgba(255, 180, 84, 0.22);
+  border: 1px solid rgba(140, 232, 157, 0.22);
 }
 
 .empty-actions {

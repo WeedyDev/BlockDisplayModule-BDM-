@@ -2,7 +2,8 @@
 
 > **Session memory file.** Read this first after a restart.
 > Last updated: **2026-12-11**
-> Status: **Planning complete — no implementation yet.**
+> Status: **M0–M2 implemented** — editor shell, display editing, and the official Mojang asset pipeline
+> are working. Custom textures (M4) and final calibration (M5) remain.
 
 ---
 
@@ -19,7 +20,7 @@ These were explicitly chosen by the user:
 | UI framework | **Vue 3** (Composition API, `<script setup lang="ts">`, Pinia, Reka UI) |
 | 3D renderer | **Three.js** on **WebGL2**, with optional **WebGPU** backend and automatic fallback |
 | Native GPU API | **No Vulkan.** Browsers cannot expose Vulkan to JS; WebGPU is the browser path to Vulkan-class hardware. See §4.4 |
-| Current phase | **Plan only for now** — do not implement until the user asks |
+| Current phase | **M0–M2 complete** — M4 custom textures and M5 calibration remain |
 
 Recommended defaults:
 
@@ -1270,15 +1271,15 @@ Check:
 
 - EULA gate
 - Version manifest + version picker
-- Client jar download/extract in worker
-- SHA-1 verification
-- IndexedDB cache
-- Block catalog
-- Item catalog
-- Block model parser
-- Item model parser
-- Palettes and thumbnails
-- Upload jar/resource pack fallback
+- Client jar download, SHA-1 verification, IndexedDB cache
+- Lazy ZIP central-directory reader on the main thread
+- Block catalog (blockstates + `en_us.json`)
+- Item catalog (`items/*.json` on 1.21.4+; lang + item models on 1.21.x)
+- Block model parser (parents, variants, rotations, UVs)
+- Item model parser (definitions and legacy models)
+- Palettes and thumbnails from real textures
+- Upload jar fallback
+- Real models and textures in the viewport
 
 ### M3 — Export
 

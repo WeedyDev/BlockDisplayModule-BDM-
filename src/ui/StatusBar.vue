@@ -2,8 +2,17 @@
 import { computed } from 'vue'
 import { Box, Package } from '@lucide/vue'
 import { useProjectStore } from '../state/project'
+import { useAssetsStore } from '../minecraft/assets'
 
 const store = useProjectStore()
+const assets = useAssetsStore()
+
+const assetLabel = computed(() => {
+  if (assets.ready) return `Assets ${assets.installedVersion}`
+  if (assets.busy) return 'Loading assets…'
+  if (assets.eulaAccepted) return 'Assets not installed'
+  return 'Placeholder assets'
+})
 
 const selectionLabel = computed(() => {
   const display = store.selected
@@ -47,10 +56,15 @@ const selectionLabel = computed(() => {
       <span class="status-divider" />
       <span class="status-item mono">{{ store.mcVersion }}</span>
       <span class="status-divider" />
-      <span class="asset-pill" title="Mojang assets are not loaded yet">
+      <button
+        class="asset-pill"
+        :class="{ ready: assets.ready, busy: assets.busy }"
+        :title="assets.ready ? 'Manage Minecraft assets' : 'Load official Minecraft assets'"
+        @click="assets.openDialog()"
+      >
         <span class="asset-dot" />
-        Placeholder assets
-      </span>
+        {{ assetLabel }}
+      </button>
     </div>
   </footer>
 </template>
@@ -159,9 +173,17 @@ const selectionLabel = computed(() => {
   gap: 5px;
   padding: 1px 6px;
   border-radius: 8px;
+  color: var(--text-faint);
   background: var(--bg-inset);
   border: 1px solid var(--border);
+  font-size: 10px;
   white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-dim);
+    border-color: var(--border-strong);
+  }
 }
 
 .asset-dot {
@@ -169,6 +191,26 @@ const selectionLabel = computed(() => {
   height: 5px;
   border-radius: 50%;
   background: #c8a04a;
+}
+
+.asset-pill.ready {
+  color: var(--text-dim);
+
+  .asset-dot {
+    background: #57d38c;
+    box-shadow: 0 0 5px rgba(87, 211, 140, 0.55);
+  }
+}
+
+.asset-pill.busy .asset-dot {
+  background: var(--accent);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 @media (max-width: 760px) {

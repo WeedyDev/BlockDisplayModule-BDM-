@@ -2,9 +2,15 @@
 import { computed, ref } from 'vue'
 import { Box, Package, Search, Sparkles } from '@lucide/vue'
 import { useProjectStore } from '../state/project'
+import { useAssetsStore } from '../minecraft/assets'
 import { BLOCKS, ITEMS } from '../state/catalog'
+import AssetIcon from './AssetIcon.vue'
 
 const store = useProjectStore()
+const assets = useAssetsStore()
+
+const blockList = computed(() => (assets.blocks.length ? assets.blocks : BLOCKS))
+const itemList = computed(() => (assets.items.length ? assets.items : ITEMS))
 
 type Tab = 'blocks' | 'items' | 'textures'
 
@@ -15,16 +21,16 @@ const normalizedQuery = computed(() => query.value.trim().toLowerCase())
 
 const filteredBlocks = computed(() => {
   const q = normalizedQuery.value
-  if (!q) return BLOCKS
-  return BLOCKS.filter(
+  if (!q) return blockList.value
+  return blockList.value.filter(
     (block) => block.name.toLowerCase().includes(q) || block.id.toLowerCase().includes(q),
   )
 })
 
 const filteredItems = computed(() => {
   const q = normalizedQuery.value
-  if (!q) return ITEMS
-  return ITEMS.filter(
+  if (!q) return itemList.value
+  return itemList.value.filter(
     (item) => item.name.toLowerCase().includes(q) || item.id.toLowerCase().includes(q),
   )
 })
@@ -75,7 +81,7 @@ function switchTab(next: Tab) {
         >
           <Box :size="13" />
           Blocks
-          <span class="tab-count">{{ BLOCKS.length }}</span>
+          <span class="tab-count">{{ blockList.length }}</span>
         </button>
         <button
           class="palette-tab"
@@ -85,7 +91,7 @@ function switchTab(next: Tab) {
         >
           <Package :size="13" />
           Items
-          <span class="tab-count">{{ ITEMS.length }}</span>
+          <span class="tab-count">{{ itemList.length }}</span>
         </button>
         <button
           class="palette-tab"
@@ -94,7 +100,7 @@ function switchTab(next: Tab) {
           @click="switchTab('textures')"
         >
           <Sparkles :size="13" />
-          Custom textures
+          Textures
           <span class="phase-badge">M4</span>
         </button>
       </div>
@@ -119,7 +125,7 @@ function switchTab(next: Tab) {
         :title="block.id"
         @click="applyBlock(block.id)"
       >
-        <span class="asset-swatch block" :style="{ background: block.color }" />
+        <AssetIcon kind="block" :id="block.id" :fallback="block.color" />
         <span class="asset-name">{{ block.name }}</span>
       </button>
       <div v-if="filteredBlocks.length === 0" class="asset-empty">No blocks match “{{ query }}”.</div>
@@ -134,9 +140,7 @@ function switchTab(next: Tab) {
         :title="item.id"
         @click="applyItem(item.id)"
       >
-        <span class="asset-swatch item" :style="{ background: item.color }">
-          {{ item.name.charAt(0) }}
-        </span>
+        <AssetIcon kind="item" :id="item.id" :fallback="item.color" />
         <span class="asset-name">{{ item.name }}</span>
       </button>
       <div v-if="filteredItems.length === 0" class="asset-empty">No items match “{{ query }}”.</div>
@@ -172,28 +176,32 @@ function switchTab(next: Tab) {
       </span>
       <span v-else>Textures will attach to the selected display.</span>
 
-      <span class="palette-hint">Placeholder previews · assets load in M2</span>
+      <button v-if="!assets.ready" class="footer-assets" @click="assets.openDialog()">
+        Load official assets
+      </button>
+      <span v-else class="palette-hint">
+        {{ assets.installedVersion }} · {{ assets.blockCount.toLocaleString() }} blocks
+      </span>
     </footer>
   </section>
 </template>
 
 <style scoped lang="scss">
 .palette {
-  grid-area: palette;
   display: flex;
   flex-direction: column;
+  height: 100%;
+  min-width: 0;
   min-height: 0;
-  border-top: 1px solid var(--border);
   background: var(--bg-panel);
 }
 
 .palette-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  height: 38px;
-  padding: 0 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  padding: 8px;
   border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
 }
@@ -202,20 +210,29 @@ function switchTab(next: Tab) {
   display: flex;
   align-items: center;
   gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .palette-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  gap: 4px;
   height: 26px;
-  padding: 0 9px;
+  padding: 0 7px;
   border: 0;
   border-radius: 5px;
   color: var(--text-faint);
   background: transparent;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex: 1 1 auto;
   cursor: pointer;
 
   &:hover {
@@ -252,13 +269,14 @@ function switchTab(next: Tab) {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 210px;
-  height: 26px;
+  width: 100%;
+  height: 28px;
   padding: 0 8px;
   color: var(--text-faint);
   background: var(--bg-inset);
   border: 1px solid var(--border);
   border-radius: 6px;
+  flex: 0 0 auto;
 
   &:focus-within {
     border-color: var(--accent);
@@ -282,10 +300,10 @@ function switchTab(next: Tab) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 7px;
+  padding: 6px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  grid-auto-rows: 34px;
+  grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
+  grid-auto-rows: 32px;
   gap: 4px;
   align-content: start;
 }
@@ -311,34 +329,8 @@ function switchTab(next: Tab) {
 
   &.active {
     background: var(--accent-soft);
-    border-color: rgba(255, 180, 84, 0.34);
-    color: #ffd79b;
-  }
-}
-
-.asset-swatch {
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  flex: 0 0 auto;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
-
-  &.block {
-    background-image: repeating-linear-gradient(
-        0deg,
-        rgba(0, 0, 0, 0.08) 0 2px,
-        transparent 2px 4px
-      ),
-      repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0 2px, transparent 2px 4px);
-  }
-
-  &.item {
-    display: grid;
-    place-items: center;
-    font-size: 10px;
-    font-weight: 700;
-    color: rgba(0, 0, 0, 0.55);
-    border-radius: 50%;
+    border-color: rgba(140, 232, 157, 0.34);
+    color: #b9f5c6;
   }
 }
 
@@ -360,10 +352,12 @@ function switchTab(next: Tab) {
 .textures-stage {
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
+  gap: 13px;
   padding: 16px;
+  text-align: center;
 }
 
 .texture-preview {
@@ -388,7 +382,7 @@ function switchTab(next: Tab) {
 }
 
 .textures-copy {
-  max-width: 430px;
+  max-width: 100%;
 
   strong {
     font-size: 12px;
@@ -429,6 +423,14 @@ function switchTab(next: Tab) {
     color: var(--text-dim);
     font-weight: 500;
   }
+
+  > span:first-child {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
 }
 
 .palette-hint {
@@ -436,14 +438,25 @@ function switchTab(next: Tab) {
   font-size: 9px;
 }
 
+.footer-assets {
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid rgba(140, 232, 157, 0.24);
+  border-radius: 4px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: 9.5px;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(140, 232, 157, 0.18);
+  }
+}
+
 @media (max-width: 900px) {
   .palette-hint,
   .tab-count {
     display: none;
-  }
-
-  .palette-search {
-    width: 150px;
   }
 }
 </style>

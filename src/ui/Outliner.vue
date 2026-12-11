@@ -12,10 +12,26 @@ import {
   Trash2,
 } from '@lucide/vue'
 import { useProjectStore } from '../state/project'
+import { useAssetsStore } from '../minecraft/assets'
 import type { Display } from '../state/types'
 import { blockEntry, itemEntry } from '../state/catalog'
+import { beginResize, useLayout } from './layout'
 
 const store = useProjectStore()
+const assets = useAssetsStore()
+const layout = useLayout()
+
+function resizeOutliner(event: PointerEvent) {
+  beginResize(event, {
+    axis: 'x',
+    min: 168,
+    max: 440,
+    get: () => layout.outliner,
+    set: (value) => {
+      layout.outliner = value
+    },
+  })
+}
 
 const addOpen = ref(false)
 const footerRef = ref<HTMLElement | null>(null)
@@ -47,8 +63,8 @@ function addItem() {
 
 function contentName(display: Display): string {
   return display.kind === 'block_display'
-    ? blockEntry(display.block.id).name
-    : itemEntry(display.item.id).name
+    ? (assets.blockNames[display.block.id] ?? blockEntry(display.block.id).name)
+    : (assets.itemNames[display.item.id] ?? itemEntry(display.item.id).name)
 }
 
 function contentColor(display: Display): string {
@@ -89,6 +105,8 @@ function handleRenameKey(event: KeyboardEvent, display: Display) {
 
 <template>
   <aside class="outliner panel">
+    <span class="panel-resizer" title="Drag to resize the outliner" @pointerdown="resizeOutliner" />
+
     <div class="panel-header">
       <span class="panel-title">Outliner</span>
       <span class="count-badge">{{ store.displayCount }}</span>
@@ -193,12 +211,28 @@ function handleRenameKey(event: KeyboardEvent, display: Display) {
 
 <style scoped lang="scss">
 .outliner {
-  grid-area: outliner;
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--border);
   background: var(--bg-panel);
+}
+
+.panel-resizer {
+  position: absolute;
+  right: -3px;
+  top: 0;
+  bottom: 0;
+  z-index: 20;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+
+  &:hover,
+  &:active {
+    background: rgba(140, 232, 157, 0.35);
+  }
 }
 
 .panel-header {
@@ -278,10 +312,10 @@ function handleRenameKey(event: KeyboardEvent, display: Display) {
 
   &.selected {
     background: var(--accent-soft);
-    border-color: rgba(255, 180, 84, 0.26);
+    border-color: rgba(140, 232, 157, 0.26);
 
     .row-name {
-      color: #ffd79b;
+      color: #b9f5c6;
     }
   }
 
@@ -309,9 +343,9 @@ function handleRenameKey(event: KeyboardEvent, display: Display) {
   }
 
   &.item_display {
-    color: #ffc978;
-    background: rgba(255, 180, 84, 0.1);
-    border: 1px solid rgba(255, 180, 84, 0.18);
+    color: #b9f5c6;
+    background: rgba(140, 232, 157, 0.1);
+    border: 1px solid rgba(140, 232, 157, 0.18);
   }
 }
 
@@ -426,7 +460,7 @@ function handleRenameKey(event: KeyboardEvent, display: Display) {
 
   &:hover {
     color: var(--accent);
-    border-color: rgba(255, 180, 84, 0.5);
+    border-color: rgba(140, 232, 157, 0.5);
     background: var(--accent-soft);
   }
 
@@ -485,8 +519,8 @@ function handleRenameKey(event: KeyboardEvent, display: Display) {
   }
 
   &.item {
-    color: #ffc978;
-    background: rgba(255, 180, 84, 0.1);
+    color: #b9f5c6;
+    background: rgba(140, 232, 157, 0.1);
   }
 }
 

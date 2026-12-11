@@ -85,6 +85,7 @@ export const useProjectStore = defineStore('project', {
       snapMove: 1 / 16,
       snapRotate: 15,
       snapScale: 1 / 16,
+      scaleBothSides: false,
       exportOpen: false,
       focusNonce: 0,
       past: [] as string[],
@@ -142,6 +143,10 @@ export const useProjectStore = defineStore('project', {
 
     setTool(tool: ToolMode) {
       this.tool = tool
+    },
+
+    toggleScaleBothSides() {
+      this.scaleBothSides = !this.scaleBothSides
     },
 
     spawnPosition(kind: 'block' | 'item'): Vec3 {

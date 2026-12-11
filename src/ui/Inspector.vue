@@ -14,10 +14,12 @@ import {
 } from '@lucide/vue'
 import NumberInput from './NumberInput.vue'
 import { useProjectStore } from '../state/project'
+import { useAssetsStore } from '../minecraft/assets'
 import type { ItemContext, Vec3 } from '../state/types'
 import { blockEntry, itemEntry } from '../state/catalog'
 
 const store = useProjectStore()
+const assets = useAssetsStore()
 
 const selected = computed(() => store.selected)
 const euler = computed(() => store.selectedEuler)
@@ -39,10 +41,20 @@ const content = computed(() => {
   if (!display) return null
   if (display.kind === 'block_display') {
     const entry = blockEntry(display.block.id)
-    return { name: entry.name, id: display.block.id, color: entry.color, kind: 'block' as const }
+    return {
+      name: assets.blockNames[display.block.id] ?? entry.name,
+      id: display.block.id,
+      color: entry.color,
+      kind: 'block' as const,
+    }
   }
   const entry = itemEntry(display.item.id)
-  return { name: entry.name, id: display.item.id, color: entry.color, kind: 'item' as const }
+  return {
+    name: assets.itemNames[display.item.id] ?? entry.name,
+    id: display.item.id,
+    color: entry.color,
+    kind: 'item' as const,
+  }
 })
 
 function withAxis(vector: Vec3, axis: number, value: number): Vec3 {
@@ -88,9 +100,9 @@ function updateItemContext(event: Event) {
       <strong>Nothing selected</strong>
       <p>Select a display in the outliner or click it in the viewport.</p>
       <div class="shortcut-list">
-        <span><kbd>W</kbd> move</span>
-        <span><kbd>E</kbd> rotate</span>
-        <span><kbd>R</kbd> scale</span>
+        <span><kbd>V</kbd> move</span>
+        <span><kbd>R</kbd> rotate</span>
+        <span><kbd>S</kbd> scale</span>
         <span><kbd>F</kbd> frame</span>
       </div>
     </div>
@@ -243,11 +255,9 @@ function updateItemContext(event: Event) {
 
 <style scoped lang="scss">
 .inspector {
-  grid-area: inspector;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-left: 1px solid var(--border);
   background: var(--bg-panel);
 }
 
@@ -332,9 +342,9 @@ function updateItemContext(event: Event) {
     padding: 0 3px;
     font-family: var(--font-mono);
     font-size: 9px;
-    color: var(--text-dim);
-    background: var(--bg-inset);
-    border: 1px solid var(--border-strong);
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+    border: 1px solid rgba(140, 232, 157, 0.22);
     border-radius: 3px;
   }
 }
@@ -368,9 +378,9 @@ function updateItemContext(event: Event) {
   }
 
   &.item_display {
-    color: #ffc978;
-    background: rgba(255, 180, 84, 0.1);
-    border: 1px solid rgba(255, 180, 84, 0.18);
+    color: #b9f5c6;
+    background: rgba(140, 232, 157, 0.1);
+    border: 1px solid rgba(140, 232, 157, 0.18);
   }
 }
 
@@ -402,7 +412,7 @@ function updateItemContext(event: Event) {
   font-weight: 600;
   color: var(--accent);
   background: var(--accent-soft);
-  border: 1px solid rgba(255, 180, 84, 0.2);
+  border: 1px solid rgba(140, 232, 157, 0.2);
 }
 
 .section {

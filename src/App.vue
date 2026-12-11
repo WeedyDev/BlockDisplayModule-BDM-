@@ -1,15 +1,25 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useProjectStore } from './state/project'
+import { useAssetsStore } from './minecraft/assets'
 import TopBar from './ui/TopBar.vue'
 import Outliner from './ui/Outliner.vue'
-import Inspector from './ui/Inspector.vue'
-import Palette from './ui/Palette.vue'
+import RightDock from './ui/RightDock.vue'
 import StatusBar from './ui/StatusBar.vue'
 import ExportDialog from './ui/ExportDialog.vue'
+import AssetsDialog from './ui/AssetsDialog.vue'
 import Viewport from './editor/Viewport.vue'
+import { useLayout } from './ui/layout'
 
 const store = useProjectStore()
+const assets = useAssetsStore()
+const layout = useLayout()
+
+const shellStyle = computed(() => ({
+  '--outliner-width': `${layout.outliner}px`,
+  '--right-width': `${layout.right}px`,
+  '--palette-height': `${layout.palette}px`,
+}))
 
 let saveTimer: number | undefined
 
@@ -34,6 +44,11 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 function handleKeydown(event: KeyboardEvent) {
+  if (assets.dialogOpen) {
+    if (event.key === 'Escape') assets.closeDialog()
+    return
+  }
+
   if (store.exportOpen) {
     if (event.key === 'Escape') store.closeExport()
     return
@@ -71,14 +86,16 @@ function handleKeydown(event: KeyboardEvent) {
     return
   }
 
+  if (modifier) return
+
   switch (key) {
-    case 'w':
+    case 'v':
       store.setTool('translate')
       break
-    case 'e':
+    case 'r':
       store.setTool('rotate')
       break
-    case 'r':
+    case 's':
       store.setTool('scale')
       break
     case 'f':
@@ -100,6 +117,7 @@ function handleBeforeUnload() {
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('beforeunload', handleBeforeUnload)
+  void assets.restore()
 })
 
 onBeforeUnmount(() => {
@@ -110,13 +128,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :style="shellStyle">
     <TopBar />
     <Outliner />
     <Viewport />
-    <Inspector />
-    <Palette />
+    <RightDock />
     <StatusBar />
     <ExportDialog v-if="store.exportOpen" />
+    <AssetsDialog v-if="assets.dialogOpen" />
   </div>
 </template>

@@ -5,6 +5,7 @@ import type { CameraMode, Display, Quat, ToolMode, Vec3 } from '../state/types'
 import type { useProjectStore } from '../state/project'
 import { MIN_SIZE } from '../state/project'
 import { blockEntry, itemEntry } from '../state/catalog'
+import { assetLibrary } from '../minecraft/assets'
 
 type ProjectStore = ReturnType<typeof useProjectStore>
 type ViewPreset = 'home' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom'
@@ -45,6 +46,8 @@ export class SceneManager {
   private readonly pointer = new THREE.Vector2()
   private readonly objects = new Map<string, THREE.Object3D>()
   private readonly textures = new Map<string, THREE.Texture>()
+  private readonly assetTexturePromises = new Map<string, Promise<THREE.Texture | null>>()
+  private readonly assetTextures = new Map<string, THREE.Texture>()
   private readonly selectionBox = new THREE.Box3()
   private readonly outline: THREE.Box3Helper
 
@@ -52,9 +55,20 @@ export class SceneManager {
   private attachedId: string | null = null
   private attachedObject: THREE.Object3D | null = null
   private gizmoDragging = false
+  private scaleDrag:
+    | {
+        id: string
+        axis: 0 | 1 | 2
+        sign: 1 | -1
+        startPosition: THREE.Vector3
+        startScale: THREE.Vector3
+        startQuaternion: THREE.Quaternion
+      }
+    | null = null
   private raf = 0
   private resizeObserver: ResizeObserver | null = null
   private down: { x: number; y: number; onGizmo: boolean } | null = null
+  private pointerAt: { x: number; y: number } | null = null
 
   constructor(container: HTMLElement, store: ProjectStore) {
     this.container = container
@@ -119,7 +133,7 @@ export class SceneManager {
     this.axes.position.y = 0.002
     this.scene.add(this.axes)
 
-    this.outline = new THREE.Box3Helper(this.selectionBox, 0xffb454)
+    this.outline = new THREE.Box3Helper(this.selectionBox, 0x8ce89d)
     const outlineMaterial = this.outline.material as THREE.LineBasicMaterial
     outlineMaterial.depthTest = false
     outlineMaterial.transparent = true
@@ -147,8 +161,10 @@ export class SceneManager {
       this.orbit.enabled = !dragging
       if (dragging) {
         this.store.beginTransform()
+        this.captureScaleDrag()
       } else {
         this.applyGizmoTransform()
+        this.scaleDrag = null
       }
     })
     this.gizmo.addEventListener('objectChange', () => {
@@ -156,6 +172,7 @@ export class SceneManager {
     })
     this.scene.add(this.gizmo.getHelper())
 
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDownCapture, true)
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown)
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp)
     this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove)
@@ -317,6 +334,7 @@ export class SceneManager {
   dispose(): void {
     cancelAnimationFrame(this.raf)
     this.resizeObserver?.disconnect()
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDownCapture, true)
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown)
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp)
     this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove)
@@ -327,6 +345,12 @@ export class SceneManager {
     this.objects.clear()
     for (const texture of this.textures.values()) texture.dispose()
     this.textures.clear()
+    for (const texture of this.assetTextures.values()) {
+      if (texture.image instanceof ImageBitmap) texture.image.close()
+      texture.dispose()
+    }
+    this.assetTextures.clear()
+    this.assetTexturePromises.clear()
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }
@@ -364,11 +388,20 @@ export class SceneManager {
 
   private contentKey(display: Display): string {
     return display.kind === 'block_display'
-      ? `block:${display.block.id}`
-      : `item:${display.item.id}:${display.itemContext}`
+      ? `block:${display.block.id}:${JSON.stringify(display.block.properties)}:${assetLibrary.revision}`
+      : `item:${display.item.id}:${display.itemContext}:${assetLibrary.revision}`
   }
 
   private buildObject(display: Display): THREE.Object3D {
+    const group = new THREE.Group()
+    group.userData.displayId = display.id
+    group.userData.buildToken = 0
+    group.add(this.buildPlaceholder(display))
+    void this.populateContent(display, group)
+    return group
+  }
+
+  private buildPlaceholder(display: Display): THREE.Object3D {
     if (display.kind === 'block_display') {
       const entry = blockEntry(display.block.id)
       const geometry = new THREE.BoxGeometry(1, 1, 1)
@@ -383,8 +416,7 @@ export class SceneManager {
     }
 
     const entry = itemEntry(display.item.id)
-    const group = new THREE.Group()
-    group.userData.displayId = display.id
+    const card = new THREE.Group()
 
     const geometry = new THREE.BoxGeometry(0.55, 0.55, 0.07)
     const material = new THREE.MeshStandardMaterial({
@@ -392,18 +424,104 @@ export class SceneManager {
       roughness: 0.42,
       metalness: 0.22,
     })
-    const card = new THREE.Mesh(geometry, material)
-    group.add(card)
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.userData.displayId = display.id
+    card.add(mesh)
 
-    const frameGeometry = new THREE.EdgesGeometry(geometry)
     const frameMaterial = new THREE.LineBasicMaterial({
       color: 0xffffff,
       transparent: true,
       opacity: 0.28,
     })
-    group.add(new THREE.LineSegments(frameGeometry, frameMaterial))
+    card.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry), frameMaterial))
 
-    return group
+    return card
+  }
+
+  private async populateContent(display: Display, group: THREE.Group): Promise<void> {
+    if (!assetLibrary.loaded) return
+
+    const token = (group.userData.buildToken as number) + 1
+    group.userData.buildToken = token
+
+    const groups =
+      display.kind === 'block_display'
+        ? assetLibrary.buildBlockModel(display.block.id, display.block.properties)
+        : assetLibrary.buildItemModel(display.item.id)
+
+    if (!groups.length) return
+
+    const built: Array<{ data: (typeof groups)[number]; texture: THREE.Texture }> = []
+    for (const data of groups) {
+      const texture = await this.assetTexture(data.texture)
+      if (group.userData.buildToken !== token || this.objects.get(display.id) !== group) return
+      if (texture) built.push({ data, texture })
+    }
+
+    if (
+      group.userData.buildToken !== token ||
+      this.objects.get(display.id) !== group ||
+      !built.length
+    ) {
+      return
+    }
+
+    for (const child of [...group.children]) {
+      group.remove(child)
+      this.disposeObject(child)
+    }
+
+    for (const { data, texture } of built) {
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.positions, 3))
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(data.uvs, 2))
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(data.colors, 3))
+      geometry.setIndex(data.indices)
+      geometry.computeBoundingSphere()
+
+      const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        vertexColors: true,
+        alphaTest: 0.5,
+        side: data.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+      })
+
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.userData.displayId = display.id
+      group.add(mesh)
+    }
+  }
+
+  private assetTexture(path: string): Promise<THREE.Texture | null> {
+    const inFlight = this.assetTexturePromises.get(path)
+    if (inFlight) return inFlight
+
+    const promise = (async (): Promise<THREE.Texture | null> => {
+      const blob = await assetLibrary.getTextureBlob(path)
+      if (!blob) return null
+
+      let bitmap: ImageBitmap
+      try {
+        bitmap = await createImageBitmap(blob)
+      } catch {
+        return null
+      }
+
+      const texture = new THREE.Texture(bitmap)
+      texture.flipY = false
+      texture.colorSpace = THREE.SRGBColorSpace
+      texture.magFilter = THREE.NearestFilter
+      texture.minFilter = THREE.NearestMipmapLinearFilter
+      texture.generateMipmaps = true
+      texture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
+      texture.needsUpdate = true
+
+      this.assetTextures.set(path, texture)
+      return texture
+    })()
+
+    this.assetTexturePromises.set(path, promise)
+    return promise
   }
 
   private blockTexture(color: string): THREE.Texture {
@@ -460,6 +578,67 @@ export class SceneManager {
     return texture
   }
 
+  private captureScaleDrag(): void {
+    this.scaleDrag = null
+    if (this.store.tool !== 'scale' || this.store.scaleBothSides) return
+
+    const object = this.attachedObject
+    const id = this.attachedId
+    if (!object || !id) return
+
+    const axis =
+      this.gizmo.axis === 'X'
+        ? 0
+        : this.gizmo.axis === 'Y'
+          ? 1
+          : this.gizmo.axis === 'Z'
+            ? 2
+            : null
+    if (axis === null) return
+
+    this.scaleDrag = {
+      id,
+      axis,
+      sign: this.scaleHandleSign(object, axis),
+      startPosition: object.position.clone(),
+      startScale: object.scale.clone(),
+      startQuaternion: object.quaternion.clone(),
+    }
+  }
+
+  /**
+   * TransformControls uses the same axis name for the positive and negative
+   * scale handles. Project the local axis to screen space and compare it with
+   * the initial pointer to see which handle the user grabbed.
+   */
+  private scaleHandleSign(object: THREE.Object3D, axis: 0 | 1 | 2): 1 | -1 {
+    const pointer = this.pointerAt
+    if (!pointer) return 1
+
+    const localAxis = new THREE.Vector3()
+    localAxis.setComponent(axis, 1)
+    localAxis.applyQuaternion(object.quaternion)
+
+    const center = object.getWorldPosition(new THREE.Vector3())
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const toScreen = (point: THREE.Vector3) => {
+      const projected = point.clone().project(this.camera)
+      return {
+        x: rect.left + ((projected.x + 1) / 2) * rect.width,
+        y: rect.top + ((1 - projected.y) / 2) * rect.height,
+      }
+    }
+
+    const from = toScreen(center)
+    const to = toScreen(center.clone().add(localAxis))
+    const dx = pointer.x - from.x
+    const dy = pointer.y - from.y
+    const ax = to.x - from.x
+    const ay = to.y - from.y
+
+    return dx * ax + dy * ay >= 0 ? 1 : -1
+  }
+
   private applyGizmoTransform(): void {
     const id = this.attachedId
     const object = id ? this.objects.get(id) : undefined
@@ -476,6 +655,22 @@ export class SceneManager {
       size[2] !== object.scale.z
     ) {
       object.scale.set(size[0], size[1], size[2])
+    }
+
+    // One-sided scaling keeps the opposite face planted: the object's center
+    // shifts by half of the size delta along the dragged local axis.
+    const drag = this.scaleDrag
+    if (
+      drag &&
+      drag.id === id &&
+      this.store.tool === 'scale' &&
+      !this.store.scaleBothSides
+    ) {
+      const delta = size[drag.axis] - drag.startScale.getComponent(drag.axis)
+      const offset = new THREE.Vector3()
+      offset.setComponent(drag.axis, delta * 0.5 * drag.sign)
+      offset.applyQuaternion(drag.startQuaternion)
+      object.position.copy(drag.startPosition).add(offset)
     }
 
     const position: Vec3 = [object.position.x, object.position.y, object.position.z]
@@ -507,6 +702,11 @@ export class SceneManager {
       }
     }
     return null
+  }
+
+  private handlePointerDownCapture = (event: PointerEvent): void => {
+    if (event.button !== 0) return
+    this.pointerAt = { x: event.clientX, y: event.clientY }
   }
 
   private handlePointerDown = (event: PointerEvent): void => {

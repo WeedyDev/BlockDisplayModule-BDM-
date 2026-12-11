@@ -5,9 +5,9 @@ A static, browser-based scene editor for Minecraft Java **block displays** and *
 Design a scene, move/rotate/scale displays with a gizmo, and export `/summon` commands that reproduce
 the scene in game.
 
-> **Status: early UI scaffold.** The editor shell, 3D viewport, transform gizmo, outliner, inspector,
-> palette, undo/redo, autosave, and command export are working with placeholder block textures.
-> Official Mojang assets, custom textures, and resource-pack generation are still planned.
+> **Status: working editor.** The shell, 3D viewport, transform gizmo, outliner, inspector, resizable
+> panels, undo/redo, autosave, command export, and the official Mojang asset pipeline are working.
+> Custom textures and resource-pack generation are still planned.
 
 ## Stack
 
@@ -15,6 +15,7 @@ the scene in game.
 - **Vue 3** + Composition API + Pinia
 - **Three.js** (WebGL2; WebGPU planned as an optional backend)
 - **Vite**
+- **fflate** + **idb-keyval** for the browser-side asset pipeline
 
 ## Development
 
@@ -40,9 +41,14 @@ On Windows, if PowerShell blocks `npm.ps1`, use `npm.cmd` instead.
 - Block Display and Item Display objects
 - Add / select / duplicate / delete / rename / hide / lock
 - Move, rotate, and scale gizmos with 1/16 block and 15° snapping
+- One-sided scaling by default, with a **Both sides** switch for centered scaling
 - Numeric inspector with YXZ Euler rotation
 - Outliner with content previews
-- Searchable block and item palettes (starter catalog)
+- Resizable outliner, right dock, and palette panels (sizes persist)
+- Searchable block and item palettes with real thumbnails in the right sidebar
+- Official Mojang client-jar download after EULA acceptance, with SHA-1 verification
+- Jar upload fallback and IndexedDB caching across reloads
+- Real block/item models and textures for **Minecraft 26.4 and 1.21.x**
 - Undo/redo, keyboard shortcuts, autosave to `localStorage`
 - Export `summon` commands and `.mcfunction`
 - 26.4 `{id, properties}` and 1.21.x `{Name, Properties}` block-state serialization
@@ -51,7 +57,7 @@ On Windows, if PowerShell blocks `npm.ps1`, use `npm.cmd` instead.
 
 | Key | Action |
 |---|---|
-| `W` / `E` / `R` | Move / rotate / scale tool |
+| `V` / `R` / `S` | Move / rotate / scale tool |
 | `F` | Frame selection |
 | `G` | Toggle grid |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
@@ -69,7 +75,8 @@ In the repository settings, set **Pages → Build and deployment → Source** to
 This project is not an official Minecraft product. It is not approved by or associated with Mojang or
 Microsoft. Minecraft is a trademark of Mojang Synergies AB.
 
-The site does not host or redistribute Minecraft assets. In the planned asset pipeline, the user's
-browser downloads the official client jar from Mojang after accepting the EULA.
+The site does not host or redistribute Minecraft assets. The user's browser downloads the official
+client jar from Mojang after accepting the EULA, verifies its SHA-1, and caches it locally in
+IndexedDB. Nothing is uploaded to a server.
 
 See [`PLAN.md`](./PLAN.md) for the full architecture and roadmap.

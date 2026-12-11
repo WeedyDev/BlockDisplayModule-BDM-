@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Check, Copy, Download, FileJson, Info, X } from '@lucide/vue'
 import { useProjectStore } from '../state/project'
+import { useAssetsStore } from '../minecraft/assets'
 import { buildExport } from '../minecraft/export'
 
 const store = useProjectStore()
+const assets = useAssetsStore()
 
 const includeCleanup = ref(true)
 const copied = ref(false)
@@ -97,11 +99,18 @@ function downloadProject() {
       </header>
 
       <div class="modal-body">
-        <div class="notice">
+        <div v-if="!assets.ready" class="notice">
           <Info :size="14" />
           <span>
             Preview geometry is a placeholder until official Mojang assets load. Commands already use
             the selected block items and the exact scene transforms.
+          </span>
+        </div>
+        <div v-else class="notice ready">
+          <Info :size="14" />
+          <span>
+            Commands use the selected block items and the exact scene transforms. Previewing with
+            Minecraft {{ assets.installedVersion }} assets.
           </span>
         </div>
 
@@ -205,7 +214,7 @@ function downloadProject() {
   border-radius: 8px;
   color: var(--accent);
   background: var(--accent-soft);
-  border: 1px solid rgba(255, 180, 84, 0.22);
+  border: 1px solid rgba(140, 232, 157, 0.22);
 }
 
 .modal-body {
@@ -233,6 +242,15 @@ function downloadProject() {
     flex: 0 0 auto;
     margin-top: 1px;
     color: #8fb4ff;
+  }
+
+  &.ready {
+    border-color: rgba(87, 211, 140, 0.16);
+    background: rgba(87, 211, 140, 0.05);
+
+    svg {
+      color: #6fdd9e;
+    }
   }
 }
 
