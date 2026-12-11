@@ -98,6 +98,9 @@ function handleKeydown(event: KeyboardEvent) {
     case 's':
       store.setTool('scale')
       break
+    case 'p':
+      store.setTool('pivot')
+      break
     case 'f':
       store.requestFocus()
       break

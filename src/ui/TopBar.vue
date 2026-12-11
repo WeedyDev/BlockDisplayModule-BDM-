@@ -2,6 +2,7 @@
 import {
   Box,
   ChevronDown,
+  Crosshair,
   Download,
   Grid3x3,
   HardDriveDownload,
@@ -72,6 +73,16 @@ const versions = [...SUPPORTED_VERSIONS]
           <Scaling :size="15" />
           <span>Scale</span>
           <kbd class="tool-key">S</kbd>
+        </button>
+        <button
+          class="tool-button"
+          :class="{ active: store.tool === 'pivot' }"
+          title="Pivot (P)"
+          @click="store.setTool('pivot')"
+        >
+          <Crosshair :size="15" />
+          <span>Pivot</span>
+          <kbd class="tool-key">P</kbd>
         </button>
       </div>
 

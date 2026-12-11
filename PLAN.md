@@ -621,14 +621,15 @@ Type-aware fields:
 Given:
 
 - world center `C`
+- pivot `P` (defaults to `C`; moved with the pivot tool)
 - rotation quaternion `R`
 - size `S = (sx, sy, sz)`
 
-The block model local cell is `[0,1]³` with its pivot at the entity position. To center the cell on `C`:
+The block model local cell is `[0,1]³` with its pivot at the entity position. The entity sits at the pivot, and translation keeps the model center on `C`:
 
 ```text
-entity position = C
-translation = -R * (S ⊙ (0.5, 0.5, 0.5))
+entity position = P
+translation = (C - P) - R * (S ⊙ (0.5, 0.5, 0.5))
 left_rotation = R
 scale = S
 right_rotation = identity
@@ -645,8 +646,8 @@ T * L * S * R
 Given a custom item model centered at the model origin:
 
 ```text
-entity position = C
-translation = [0, 0, 0]
+entity position = P
+translation = C - P
 left_rotation = R
 scale = S
 right_rotation = identity
@@ -1260,8 +1261,9 @@ Check:
 - Add Display menu: Block Display / Item Display
 - Block and item display objects
 - Selection, outliner, inspector
-- Gizmos: move/rotate/scale
+- Gizmos: move/rotate/scale/pivot
 - Numeric inputs
+- Movable pivot that keeps the model in place
 - Snap and keyboard shortcuts
 - Undo/redo
 - Save/load/autosave

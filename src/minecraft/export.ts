@@ -1,5 +1,5 @@
 import type { Display, Quat, Vec3 } from '../state/types'
-import { rotateVec3, scaleVec3 } from '../state/math'
+import { displayPivot, rotateVec3, scaleVec3 } from '../state/math'
 
 export interface ExportOptions {
   includeCleanup: boolean
@@ -42,6 +42,10 @@ function negate(v: Vec3): Vec3 {
   return [-v[0], -v[1], -v[2]]
 }
 
+function add(a: Vec3, b: Vec3): Vec3 {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
 export function blockStateSnbt(display: Extract<Display, { kind: 'block_display' }>, version: string): string {
   const properties = Object.entries(display.block.properties)
   const propText = properties.length
@@ -60,9 +64,19 @@ export function blockStateSnbt(display: Extract<Display, { kind: 'block_display'
 }
 
 export function transformationSnbt(display: Display): string {
+  const pivot = displayPivot(display)
+  const centerOffset: Vec3 = [
+    display.position[0] - pivot[0],
+    display.position[1] - pivot[1],
+    display.position[2] - pivot[2],
+  ]
   const half = scaleVec3(display.size, 0.5)
+  // Block models use a 0..1 cell with its corner at the entity origin, so the
+  // cell center needs an extra half-size offset. Item models are centered.
   const translation: Vec3 =
-    display.kind === 'block_display' ? negate(rotateVec3(display.rotation, half)) : [0, 0, 0]
+    display.kind === 'block_display'
+      ? add(centerOffset, negate(rotateVec3(display.rotation, half)))
+      : centerOffset
 
   return (
     `transformation:{` +
@@ -75,7 +89,7 @@ export function transformationSnbt(display: Display): string {
 }
 
 export function summonCommand(display: Display, version: string): string {
-  const [x, y, z] = display.position
+  const [x, y, z] = displayPivot(display)
   const position = `${fmtDouble(x)} ${fmtDouble(y)} ${fmtDouble(z)}`
 
   if (display.kind === 'block_display') {

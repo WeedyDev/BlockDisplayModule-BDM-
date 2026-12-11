@@ -12,7 +12,17 @@ import type {
   Vec3,
 } from './types'
 import { blockEntry, itemEntry } from './catalog'
-import { clampVec3, eulerDegToQuat, normalizeQuat, quatToEulerDeg } from './math'
+import {
+  clampVec3,
+  conjugateQuat,
+  displayPivot,
+  eulerDegToQuat,
+  normalizeQuat,
+  quatDelta,
+  quatToEulerDeg,
+  rotateAroundPivot,
+  rotateVec3,
+} from './math'
 
 const STORAGE_KEY = 'bdm.project.v1'
 const HISTORY_LIMIT = 100
@@ -67,6 +77,47 @@ function nextName(displays: Display[], prefix: string): string {
   let i = 1
   while (taken.has(`${prefix} ${i}`)) i++
   return `${prefix} ${i}`
+}
+
+/** Move a display while keeping an explicit pivot at the same relative offset. */
+function moveDisplay(display: Display, next: Vec3): void {
+  if (display.pivot) {
+    display.pivot = [
+      display.pivot[0] + (next[0] - display.position[0]),
+      display.pivot[1] + (next[1] - display.position[1]),
+      display.pivot[2] + (next[2] - display.position[2]),
+    ]
+  }
+  display.position = [next[0], next[1], next[2]]
+}
+
+/** Rotate the model around its pivot, keeping the pivot stationary. */
+function rotateDisplay(display: Display, eulerDeg: Vec3): void {
+  const previous = display.rotation
+  const next = eulerDegToQuat(eulerDeg)
+  const pivot = displayPivot(display)
+  display.position = rotateAroundPivot(display.position, pivot, quatDelta(next, previous))
+  display.rotation = next
+}
+
+/** Scale the model around its pivot, keeping the pivot stationary. */
+function scaleDisplay(display: Display, size: Vec3): void {
+  const next = clampVec3(size, MIN_SIZE)
+  const pivot = displayPivot(display)
+  const relative: Vec3 = [
+    display.position[0] - pivot[0],
+    display.position[1] - pivot[1],
+    display.position[2] - pivot[2],
+  ]
+  const local = rotateVec3(conjugateQuat(display.rotation), relative)
+  const scaled: Vec3 = [
+    local[0] * (next[0] / Math.max(display.size[0], MIN_SIZE)),
+    local[1] * (next[1] / Math.max(display.size[1], MIN_SIZE)),
+    local[2] * (next[2] / Math.max(display.size[2], MIN_SIZE)),
+  ]
+  const world = rotateVec3(display.rotation, scaled)
+  display.position = [pivot[0] + world[0], pivot[1] + world[1], pivot[2] + world[2]]
+  display.size = next
 }
 
 export const useProjectStore = defineStore('project', {
@@ -203,6 +254,9 @@ export const useProjectStore = defineStore('project', {
       copy.id = uid()
       copy.name = `${source.name} copy`
       copy.position = [copy.position[0] + 0.5, copy.position[1], copy.position[2] + 0.5]
+      if (copy.pivot) {
+        copy.pivot = [copy.pivot[0] + 0.5, copy.pivot[1], copy.pivot[2] + 0.5]
+      }
       if (copy.kind === 'block_display') copy.block = deepClone(source.kind === 'block_display' ? source.block : copy.block)
       this.displays.push(copy)
       this.selectedId = copy.id
@@ -294,49 +348,63 @@ export const useProjectStore = defineStore('project', {
       const display = this.displays.find((d) => d.id === id)
       if (!display) return
       this.pushHistory()
-      display.position = [position[0], position[1], position[2]]
+      moveDisplay(display, position)
+    },
+
+    applyPivot(id: string, pivot: Vec3, record = false) {
+      const display = this.displays.find((d) => d.id === id)
+      if (!display) return
+      if (record) this.pushHistory()
+      display.pivot = [pivot[0], pivot[1], pivot[2]]
+    },
+
+    resetPivot(id: string) {
+      const display = this.displays.find((d) => d.id === id)
+      if (!display) return
+      this.pushHistory()
+      display.pivot = undefined
     },
 
     setRotationEuler(id: string, eulerDeg: Vec3) {
       const display = this.displays.find((d) => d.id === id)
       if (!display) return
       this.pushHistory()
-      display.rotation = eulerDegToQuat(eulerDeg)
+      rotateDisplay(display, eulerDeg)
     },
 
     setSize(id: string, size: Vec3) {
       const display = this.displays.find((d) => d.id === id)
       if (!display) return
       this.pushHistory()
-      display.size = clampVec3(size, MIN_SIZE)
+      scaleDisplay(display, size)
     },
 
     resetRotation(id: string) {
       const display = this.displays.find((d) => d.id === id)
       if (!display) return
       this.pushHistory()
-      display.rotation = [0, 0, 0, 1]
+      rotateDisplay(display, [0, 0, 0])
     },
 
     resetSize(id: string) {
       const display = this.displays.find((d) => d.id === id)
       if (!display) return
       this.pushHistory()
-      display.size = [1, 1, 1]
+      scaleDisplay(display, [1, 1, 1])
     },
 
     dropToGround(id: string) {
       const display = this.displays.find((d) => d.id === id)
       if (!display) return
       this.pushHistory()
-      display.position = [display.position[0], display.size[1] / 2, display.position[2]]
+      moveDisplay(display, [display.position[0], display.size[1] / 2, display.position[2]])
     },
 
     centerOnOrigin(id: string) {
       const display = this.displays.find((d) => d.id === id)
       if (!display) return
       this.pushHistory()
-      display.position = [0, display.size[1] / 2, 0]
+      moveDisplay(display, [0, display.size[1] / 2, 0])
     },
 
     setMcVersion(version: string) {

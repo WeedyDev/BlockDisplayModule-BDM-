@@ -2,7 +2,7 @@ export type Vec3 = [number, number, number]
 export type Quat = [number, number, number, number]
 
 export type DisplayKind = 'block_display' | 'item_display'
-export type ToolMode = 'translate' | 'rotate' | 'scale'
+export type ToolMode = 'translate' | 'rotate' | 'scale' | 'pivot'
 export type CameraMode = 'perspective' | 'orthographic'
 export type CustomTextureMode = 'carrier' | 'item_model'
 
@@ -33,6 +33,13 @@ interface BaseDisplay {
   kind: DisplayKind
   /** World-space center of the display in blocks. */
   position: Vec3
+  /**
+   * World-space rotation/scale pivot. Omitted when it follows `position`.
+   * The game rotates and scales around the entity position, so moving the
+   * pivot changes the summon position and compensates translation instead
+   * of moving the visible model.
+   */
+  pivot?: Vec3
   /** Normalized rotation quaternion (x, y, z, w). */
   rotation: Quat
   /** Non-uniform size in blocks. */

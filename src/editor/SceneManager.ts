@@ -4,6 +4,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import type { CameraMode, Display, Quat, ToolMode, Vec3 } from '../state/types'
 import type { useProjectStore } from '../state/project'
 import { MIN_SIZE } from '../state/project'
+import { displayPivot } from '../state/math'
 import { blockEntry, itemEntry } from '../state/catalog'
 import { assetLibrary } from '../minecraft/assets'
 
@@ -53,18 +54,23 @@ export class SceneManager {
 
   private currentCameraMode: CameraMode = 'perspective'
   private attachedId: string | null = null
-  private attachedObject: THREE.Object3D | null = null
+  private attachedToPivot = false
   private gizmoDragging = false
-  private scaleDrag:
+  private snapBypass = false
+  private transformDrag:
     | {
         id: string
-        axis: 0 | 1 | 2
+        tool: ToolMode
+        axis: 0 | 1 | 2 | null
         sign: 1 | -1
-        startPosition: THREE.Vector3
+        startCenter: THREE.Vector3
+        startPivot: THREE.Vector3
         startScale: THREE.Vector3
         startQuaternion: THREE.Quaternion
       }
     | null = null
+  private readonly pivotProxy = new THREE.Object3D()
+  private readonly pivotMarker: THREE.Group
   private raf = 0
   private resizeObserver: ResizeObserver | null = null
   private down: { x: number; y: number; onGizmo: boolean } | null = null
@@ -152,8 +158,13 @@ export class SceneManager {
     this.orbit.target.set(0, 1, 0)
     this.orbit.update()
 
+    this.pivotMarker = this.buildPivotMarker()
+    this.pivotMarker.visible = false
+    this.scene.add(this.pivotMarker)
+    this.scene.add(this.pivotProxy)
+
     this.gizmo = new TransformControls(this.perspCamera, this.renderer.domElement)
-    this.gizmo.setSize(0.72)
+    this.gizmo.setSize(0.82)
     this.gizmo.space = 'world'
     this.gizmo.addEventListener('dragging-changed', (event) => {
       const dragging = Boolean((event as { value?: unknown }).value)
@@ -161,16 +172,20 @@ export class SceneManager {
       this.orbit.enabled = !dragging
       if (dragging) {
         this.store.beginTransform()
-        this.captureScaleDrag()
+        this.captureTransform()
       } else {
         this.applyGizmoTransform()
-        this.scaleDrag = null
+        this.transformDrag = null
+        this.sync()
       }
     })
     this.gizmo.addEventListener('objectChange', () => {
       if (this.gizmoDragging) this.applyGizmoTransform()
     })
     this.scene.add(this.gizmo.getHelper())
+
+    window.addEventListener('keydown', this.handleModifierKey)
+    window.addEventListener('keyup', this.handleModifierKey)
 
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDownCapture, true)
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown)
@@ -215,39 +230,65 @@ export class SceneManager {
         this.scene.add(object)
       }
 
-      object.position.set(display.position[0], display.position[1], display.position[2])
-      object.quaternion.set(
-        display.rotation[0],
-        display.rotation[1],
-        display.rotation[2],
-        display.rotation[3],
-      )
-      object.scale.set(display.size[0], display.size[1], display.size[2])
-      object.visible = display.visible
+      if (this.gizmoDragging && this.attachedId === display.id && !this.attachedToPivot) {
+        // The gizmo is the source of truth while dragging. Only refresh the
+        // content offset so one-sided scaling keeps the opposite face planted.
+        object.visible = display.visible
+        const content = object.userData.content as THREE.Group | undefined
+        if (content) {
+          this.updateContentOffset(
+            display.position,
+            displayPivot(display),
+            object.scale,
+            object.quaternion,
+            content,
+          )
+        }
+      } else {
+        this.applyDisplayTransform(object, display)
+      }
     }
 
     this.grid.visible = store.gridVisible
     this.axes.visible = store.gridVisible
 
-    this.gizmo.translationSnap = store.snapEnabled ? store.snapMove : null
-    this.gizmo.rotationSnap = store.snapEnabled ? THREE.MathUtils.degToRad(store.snapRotate) : null
-    this.gizmo.scaleSnap = store.snapEnabled ? store.snapScale : null
-    this.gizmo.space = store.tool === 'scale' ? 'local' : 'world'
-    this.gizmo.mode = store.tool as ToolMode
+    // Reconfiguring TransformControls mid-drag makes it stutter, so only
+    // apply the tool/space/snap settings between drags.
+    if (!this.gizmoDragging) this.configureGizmo()
 
     this.applyCameraMode(store.cameraMode)
 
     const display = store.selected
     const object = display ? this.objects.get(display.id) : undefined
+    const transformable = Boolean(display && object && !display.locked && display.visible)
 
-    if (display && object && !display.locked && display.visible) {
-      if (this.attachedId !== display.id || this.attachedObject !== object) {
-        this.gizmo.attach(object)
-        this.attachedId = display.id
-        this.attachedObject = object
+    this.pivotMarker.visible = false
+
+    if (display && object && transformable) {
+      const pivot = displayPivot(display)
+      if (store.tool === 'pivot') {
+        this.pivotMarker.position.set(pivot[0], pivot[1], pivot[2])
+        this.pivotMarker.visible = true
+        this.pivotProxy.position.set(pivot[0], pivot[1], pivot[2])
+
+        if (!this.gizmoDragging) {
+          if (this.attachedId !== display.id || !this.attachedToPivot) {
+            this.gizmo.attach(this.pivotProxy)
+            this.attachedId = display.id
+            this.attachedToPivot = true
+          }
+          this.gizmo.enabled = true
+          this.gizmo.getHelper().visible = true
+        }
+      } else if (!this.gizmoDragging) {
+        if (this.attachedId !== display.id || this.attachedToPivot) {
+          this.gizmo.attach(object)
+          this.attachedId = display.id
+          this.attachedToPivot = false
+        }
+        this.gizmo.enabled = true
+        this.gizmo.getHelper().visible = true
       }
-      this.gizmo.enabled = true
-      this.gizmo.getHelper().visible = true
     } else {
       this.detachGizmo()
       this.gizmo.enabled = false
@@ -255,12 +296,79 @@ export class SceneManager {
     }
   }
 
+  private configureGizmo(): void {
+    const store = this.store
+    this.applySnaps()
+
+    this.gizmo.space = store.tool === 'scale' ? 'local' : 'world'
+    this.gizmo.mode = store.tool === 'pivot' ? 'translate' : store.tool
+  }
+
+  private applySnaps(): void {
+    const store = this.store
+    const snapping = store.snapEnabled && !this.snapBypass
+    this.gizmo.translationSnap = snapping ? store.snapMove : null
+    this.gizmo.rotationSnap = snapping ? THREE.MathUtils.degToRad(store.snapRotate) : null
+    this.gizmo.scaleSnap = snapping ? store.snapScale : null
+  }
+
+  private applyDisplayTransform(object: THREE.Object3D, display: Display): void {
+    const pivot = displayPivot(display)
+    object.position.set(pivot[0], pivot[1], pivot[2])
+    object.quaternion.set(
+      display.rotation[0],
+      display.rotation[1],
+      display.rotation[2],
+      display.rotation[3],
+    )
+    object.scale.set(display.size[0], display.size[1], display.size[2])
+    object.visible = display.visible
+
+    const content = object.userData.content as THREE.Group | undefined
+    if (content) {
+      this.updateContentOffset(
+        display.position,
+        pivot,
+        object.scale,
+        object.quaternion,
+        content,
+      )
+    }
+  }
+
+  /**
+   * The display group sits at the pivot. Its inner content group is offset so
+   * the model center lands on `center`, which keeps the visible model in place
+   * when the pivot moves.
+   */
+  private updateContentOffset(
+    center: Vec3,
+    pivot: Vec3,
+    scale: THREE.Vector3,
+    rotation: THREE.Quaternion,
+    content: THREE.Group,
+  ): void {
+    const offset = new THREE.Vector3(
+      center[0] - pivot[0],
+      center[1] - pivot[1],
+      center[2] - pivot[2],
+    )
+    offset.applyQuaternion(rotation.clone().invert())
+    offset.set(
+      offset.x / Math.max(scale.x, MIN_SCALE),
+      offset.y / Math.max(scale.y, MIN_SCALE),
+      offset.z / Math.max(scale.z, MIN_SCALE),
+    )
+    content.position.copy(offset)
+  }
+
   private detachGizmo(): void {
     if (this.attachedId !== null) {
       this.gizmo.detach()
       this.attachedId = null
-      this.attachedObject = null
+      this.attachedToPivot = false
     }
+    this.pivotMarker.visible = false
   }
 
   setView(view: ViewPreset): void {
@@ -338,11 +446,15 @@ export class SceneManager {
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown)
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp)
     this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove)
+    window.removeEventListener('keydown', this.handleModifierKey)
+    window.removeEventListener('keyup', this.handleModifierKey)
     this.gizmo.detach()
     this.gizmo.dispose()
     this.orbit.dispose()
     for (const object of this.objects.values()) this.disposeObject(object)
     this.objects.clear()
+    this.scene.remove(this.pivotMarker)
+    this.disposeObject(this.pivotMarker)
     for (const texture of this.textures.values()) texture.dispose()
     this.textures.clear()
     for (const texture of this.assetTextures.values()) {
@@ -396,7 +508,12 @@ export class SceneManager {
     const group = new THREE.Group()
     group.userData.displayId = display.id
     group.userData.buildToken = 0
-    group.add(this.buildPlaceholder(display))
+
+    const content = new THREE.Group()
+    group.userData.content = content
+    content.add(this.buildPlaceholder(display))
+    group.add(content)
+
     void this.populateContent(display, group)
     return group
   }
@@ -443,6 +560,8 @@ export class SceneManager {
 
     const token = (group.userData.buildToken as number) + 1
     group.userData.buildToken = token
+    const content = group.userData.content as THREE.Group | undefined
+    if (!content) return
 
     const groups =
       display.kind === 'block_display'
@@ -466,8 +585,8 @@ export class SceneManager {
       return
     }
 
-    for (const child of [...group.children]) {
-      group.remove(child)
+    for (const child of [...content.children]) {
+      content.remove(child)
       this.disposeObject(child)
     }
 
@@ -488,7 +607,7 @@ export class SceneManager {
 
       const mesh = new THREE.Mesh(geometry, material)
       mesh.userData.displayId = display.id
-      group.add(mesh)
+      content.add(mesh)
     }
   }
 
@@ -578,13 +697,12 @@ export class SceneManager {
     return texture
   }
 
-  private captureScaleDrag(): void {
-    this.scaleDrag = null
-    if (this.store.tool !== 'scale' || this.store.scaleBothSides) return
+  private captureTransform(): void {
+    this.transformDrag = null
 
-    const object = this.attachedObject
     const id = this.attachedId
-    if (!object || !id) return
+    const display = id ? this.store.displays.find((entry) => entry.id === id) : undefined
+    if (!id || !display) return
 
     const axis =
       this.gizmo.axis === 'X'
@@ -594,15 +712,32 @@ export class SceneManager {
           : this.gizmo.axis === 'Z'
             ? 2
             : null
-    if (axis === null) return
 
-    this.scaleDrag = {
+    const pivot = displayPivot(display)
+    const startPivot = new THREE.Vector3(pivot[0], pivot[1], pivot[2])
+    const startQuaternion = new THREE.Quaternion(
+      display.rotation[0],
+      display.rotation[1],
+      display.rotation[2],
+      display.rotation[3],
+    )
+
+    this.transformDrag = {
       id,
+      tool: this.store.tool,
       axis,
-      sign: this.scaleHandleSign(object, axis),
-      startPosition: object.position.clone(),
-      startScale: object.scale.clone(),
-      startQuaternion: object.quaternion.clone(),
+      sign:
+        axis !== null && this.store.tool === 'scale'
+          ? this.scaleHandleSign(startPivot, startQuaternion, axis)
+          : 1,
+      startCenter: new THREE.Vector3(
+        display.position[0],
+        display.position[1],
+        display.position[2],
+      ),
+      startPivot,
+      startScale: new THREE.Vector3(display.size[0], display.size[1], display.size[2]),
+      startQuaternion,
     }
   }
 
@@ -611,15 +746,18 @@ export class SceneManager {
    * scale handles. Project the local axis to screen space and compare it with
    * the initial pointer to see which handle the user grabbed.
    */
-  private scaleHandleSign(object: THREE.Object3D, axis: 0 | 1 | 2): 1 | -1 {
+  private scaleHandleSign(
+    pivot: THREE.Vector3,
+    quaternion: THREE.Quaternion,
+    axis: 0 | 1 | 2,
+  ): 1 | -1 {
     const pointer = this.pointerAt
     if (!pointer) return 1
 
     const localAxis = new THREE.Vector3()
     localAxis.setComponent(axis, 1)
-    localAxis.applyQuaternion(object.quaternion)
+    localAxis.applyQuaternion(quaternion)
 
-    const center = object.getWorldPosition(new THREE.Vector3())
     const rect = this.renderer.domElement.getBoundingClientRect()
     const toScreen = (point: THREE.Vector3) => {
       const projected = point.clone().project(this.camera)
@@ -629,8 +767,8 @@ export class SceneManager {
       }
     }
 
-    const from = toScreen(center)
-    const to = toScreen(center.clone().add(localAxis))
+    const from = toScreen(pivot)
+    const to = toScreen(pivot.clone().add(localAxis))
     const dx = pointer.x - from.x
     const dy = pointer.y - from.y
     const ax = to.x - from.x
@@ -640,43 +778,148 @@ export class SceneManager {
   }
 
   private applyGizmoTransform(): void {
-    const id = this.attachedId
-    const object = id ? this.objects.get(id) : undefined
-    if (!id || !object) return
+    const drag = this.transformDrag
+    if (!drag) return
 
-    const size: Vec3 = [
+    const object = this.objects.get(drag.id)
+    if (!object) return
+
+    if (drag.tool === 'pivot') {
+      const position = this.pivotProxy.position
+      this.pivotMarker.position.copy(position)
+      this.store.applyPivot(drag.id, [position.x, position.y, position.z], false)
+      return
+    }
+
+    const pivot = drag.startPivot.clone()
+    const center = drag.startCenter.clone()
+    const rotation = object.quaternion.clone()
+    const size = new THREE.Vector3(
       Math.max(MIN_SCALE, object.scale.x),
       Math.max(MIN_SCALE, object.scale.y),
       Math.max(MIN_SCALE, object.scale.z),
-    ]
-    if (
-      size[0] !== object.scale.x ||
-      size[1] !== object.scale.y ||
-      size[2] !== object.scale.z
-    ) {
-      object.scale.set(size[0], size[1], size[2])
+    )
+    object.scale.copy(size)
+
+    if (drag.tool === 'translate') {
+      pivot.copy(object.position)
+      center.copy(drag.startCenter).add(object.position.clone().sub(drag.startPivot))
+    } else if (drag.tool === 'rotate') {
+      // Orbit the model center around the pivot by the rotation delta.
+      const relative = drag.startCenter.clone().sub(drag.startPivot)
+      relative.applyQuaternion(drag.startQuaternion.clone().invert())
+      relative.applyQuaternion(rotation)
+      center.copy(drag.startPivot).add(relative)
+      object.position.copy(drag.startPivot)
+    } else {
+      // Scale around the pivot, or from the opposite face for one-sided drags.
+      const bothSides = this.store.scaleBothSides || drag.axis === null
+      if (bothSides) {
+        const relative = drag.startCenter.clone().sub(drag.startPivot)
+        relative.applyQuaternion(rotation.clone().invert())
+        relative.set(
+          relative.x * (size.x / Math.max(drag.startScale.x, MIN_SCALE)),
+          relative.y * (size.y / Math.max(drag.startScale.y, MIN_SCALE)),
+          relative.z * (size.z / Math.max(drag.startScale.z, MIN_SCALE)),
+        )
+        relative.applyQuaternion(rotation)
+        center.copy(drag.startPivot).add(relative)
+      } else {
+        const axis = drag.axis as 0 | 1 | 2
+        const delta = size.getComponent(axis) - drag.startScale.getComponent(axis)
+        const offset = new THREE.Vector3()
+        offset.setComponent(axis, delta * 0.5 * drag.sign)
+        offset.applyQuaternion(rotation)
+        center.copy(drag.startCenter).add(offset)
+      }
+      object.position.copy(drag.startPivot)
     }
 
-    // One-sided scaling keeps the opposite face planted: the object's center
-    // shifts by half of the size delta along the dragged local axis.
-    const drag = this.scaleDrag
-    if (
-      drag &&
-      drag.id === id &&
-      this.store.tool === 'scale' &&
+    object.quaternion.copy(rotation)
+    object.scale.copy(size)
+
+    const content = object.userData.content as THREE.Group | undefined
+    if (content) {
+      this.updateContentOffset(
+        [center.x, center.y, center.z],
+        [pivot.x, pivot.y, pivot.z],
+        size,
+        rotation,
+        content,
+      )
+    }
+
+    const nextPosition: Vec3 = [center.x, center.y, center.z]
+    const nextRotation: Quat = [rotation.x, rotation.y, rotation.z, rotation.w]
+    const nextSize: Vec3 = [size.x, size.y, size.z]
+
+    this.store.applyTransform(drag.id, nextPosition, nextRotation, nextSize, false)
+
+    // Translation moves the pivot with the model. One-sided scaling keeps the
+    // pivot where it started so the gizmo does not chase the cursor.
+    if (drag.tool === 'translate') {
+      this.store.applyPivot(drag.id, [pivot.x, pivot.y, pivot.z], false)
+    } else if (
+      drag.tool === 'scale' &&
+      drag.axis !== null &&
       !this.store.scaleBothSides
     ) {
-      const delta = size[drag.axis] - drag.startScale.getComponent(drag.axis)
-      const offset = new THREE.Vector3()
-      offset.setComponent(drag.axis, delta * 0.5 * drag.sign)
-      offset.applyQuaternion(drag.startQuaternion)
-      object.position.copy(drag.startPosition).add(offset)
+      this.store.applyPivot(
+        drag.id,
+        [drag.startPivot.x, drag.startPivot.y, drag.startPivot.z],
+        false,
+      )
+    }
+  }
+
+  private buildPivotMarker(): THREE.Group {
+    const group = new THREE.Group()
+
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 16, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff2bd,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.98,
+      }),
+    )
+    core.renderOrder = 1002
+    group.add(core)
+
+    const axes: Array<[THREE.Vector3, number]> = [
+      [new THREE.Vector3(0.34, 0, 0), 0xff6b6b],
+      [new THREE.Vector3(0, 0.34, 0), 0x8ce89d],
+      [new THREE.Vector3(0, 0, 0.34), 0x74a9ff],
+    ]
+
+    for (const [direction, color] of axes) {
+      const geometry = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(),
+        direction,
+      ])
+      const line = new THREE.Line(
+        geometry,
+        new THREE.LineBasicMaterial({
+          color,
+          depthTest: false,
+          transparent: true,
+          opacity: 0.95,
+        }),
+      )
+      line.renderOrder = 1001
+      group.add(line)
     }
 
-    const position: Vec3 = [object.position.x, object.position.y, object.position.z]
-    const rotation: Quat = [object.quaternion.x, object.quaternion.y, object.quaternion.z, object.quaternion.w]
+    return group
+  }
 
-    this.store.applyTransform(id, position, rotation, size, false)
+  private handleModifierKey = (event: KeyboardEvent): void => {
+    if (event.key !== 'Shift') return
+    const bypass = event.type === 'keydown'
+    if (this.snapBypass === bypass) return
+    this.snapBypass = bypass
+    this.applySnaps()
   }
 
   private pick(event: PointerEvent): string | null {
@@ -746,7 +989,7 @@ export class SceneManager {
 
   private disposeObject(object: THREE.Object3D): void {
     object.traverse((child) => {
-      if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
+      if (child instanceof THREE.Mesh || child instanceof THREE.Line) {
         child.geometry.dispose()
         const material = child.material
         if (Array.isArray(material)) {

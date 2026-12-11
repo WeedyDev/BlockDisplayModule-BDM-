@@ -17,12 +17,16 @@ import { useProjectStore } from '../state/project'
 import { useAssetsStore } from '../minecraft/assets'
 import type { ItemContext, Vec3 } from '../state/types'
 import { blockEntry, itemEntry } from '../state/catalog'
+import { displayPivot } from '../state/math'
 
 const store = useProjectStore()
 const assets = useAssetsStore()
 
 const selected = computed(() => store.selected)
 const euler = computed(() => store.selectedEuler)
+const pivot = computed<Vec3>(() =>
+  selected.value ? displayPivot(selected.value) : [0, 0, 0],
+)
 
 const itemContexts: Array<{ value: ItemContext; label: string }> = [
   { value: 'none', label: 'None (3D model)' },
@@ -81,6 +85,12 @@ function updateSize(axis: number, value: number) {
   store.setSize(display.id, withAxis(display.size, axis, value))
 }
 
+function updatePivot(axis: number, value: number) {
+  const display = selected.value
+  if (!display) return
+  store.applyPivot(display.id, withAxis(pivot.value, axis, value), true)
+}
+
 function updateItemContext(event: Event) {
   const display = selected.value
   if (!display || display.kind !== 'item_display') return
@@ -103,6 +113,7 @@ function updateItemContext(event: Event) {
         <span><kbd>V</kbd> move</span>
         <span><kbd>R</kbd> rotate</span>
         <span><kbd>S</kbd> scale</span>
+        <span><kbd>P</kbd> pivot</span>
         <span><kbd>F</kbd> frame</span>
       </div>
     </div>
@@ -169,6 +180,24 @@ function updateItemContext(event: Event) {
           </div>
         </div>
 
+        <div class="field-block pivot-field">
+          <span class="field-label">
+            Pivot <small>rotation origin</small>
+          </span>
+          <div class="vec-grid">
+            <NumberInput
+              v-for="axis in 3"
+              :key="`pv${axis}`"
+              :model-value="pivot[axis - 1]"
+              :axis="(['x', 'y', 'z'] as const)[axis - 1]"
+              :step="0.0625"
+              :precision="4"
+              @update:model-value="updatePivot(axis - 1, $event)"
+            />
+          </div>
+          <p class="pivot-hint">Rotation and scale orbit this point. The model stays put.</p>
+        </div>
+
         <div class="field-block">
           <span class="field-label">Rotation <small>deg</small></span>
           <div class="vec-grid">
@@ -208,6 +237,10 @@ function updateItemContext(event: Event) {
           <button class="ghost-button" title="Reset size" @click="store.resetSize(selected.id)">
             <Scaling :size="12" />
             Reset size
+          </button>
+          <button class="ghost-button" title="Reset pivot to the model center" @click="store.resetPivot(selected.id)">
+            <Crosshair :size="12" />
+            Reset pivot
           </button>
           <button class="ghost-button" title="Drop to ground" @click="store.dropToGround(selected.id)">
             <ArrowDownToLine :size="12" />
@@ -468,6 +501,19 @@ function updateItemContext(event: Event) {
     color: var(--text-faint);
     font-size: 9px;
   }
+}
+
+.pivot-field {
+  .field-label {
+    color: var(--accent);
+  }
+}
+
+.pivot-hint {
+  margin: 5px 0 0;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--text-faint);
 }
 
 .vec-grid {

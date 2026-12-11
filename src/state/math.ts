@@ -1,8 +1,9 @@
 import * as THREE from 'three'
-import type { Quat, Vec3 } from './types'
+import type { Display, Quat, Vec3 } from './types'
 
 const tmpEuler = new THREE.Euler()
 const tmpQuat = new THREE.Quaternion()
+const tmpQuatB = new THREE.Quaternion()
 const tmpVec = new THREE.Vector3()
 
 /** Convert a stored quaternion to Euler degrees using Minecraft's YXZ order. */
@@ -42,6 +43,27 @@ export function rotateVec3(q: Quat, v: Vec3): Vec3 {
   return [tmpVec.x, tmpVec.y, tmpVec.z]
 }
 
+export function conjugateQuat(q: Quat): Quat {
+  return [-q[0], -q[1], -q[2], q[3]]
+}
+
+/** next * previous⁻¹, the world-space delta between two rotations. */
+export function quatDelta(next: Quat, previous: Quat): Quat {
+  tmpQuat.set(next[0], next[1], next[2], next[3]).normalize()
+  tmpQuatB.set(previous[0], previous[1], previous[2], previous[3]).normalize().invert()
+  tmpQuat.multiply(tmpQuatB)
+  return [tmpQuat.x, tmpQuat.y, tmpQuat.z, tmpQuat.w]
+}
+
+export function rotateAroundPivot(point: Vec3, pivot: Vec3, delta: Quat): Vec3 {
+  const rotated = rotateVec3(delta, [
+    point[0] - pivot[0],
+    point[1] - pivot[1],
+    point[2] - pivot[2],
+  ])
+  return [pivot[0] + rotated[0], pivot[1] + rotated[1], pivot[2] + rotated[2]]
+}
+
 export function addVec3(a: Vec3, b: Vec3): Vec3 {
   return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
@@ -60,4 +82,9 @@ export function clampVec3(v: Vec3, min: number): Vec3 {
 
 export function cleanNumber(n: number): number {
   return Object.is(n, -0) ? 0 : n
+}
+
+/** The world-space point rotation and scaling happen around. */
+export function displayPivot(display: Display): Vec3 {
+  return display.pivot ?? display.position
 }

@@ -40,9 +40,11 @@ On Windows, if PowerShell blocks `npm.ps1`, use `npm.cmd` instead.
 
 - Block Display and Item Display objects
 - Add / select / duplicate / delete / rename / hide / lock
-- Move, rotate, and scale gizmos with 1/16 block and 15° snapping
+- Move, rotate, scale, and pivot gizmos with 1/16 block and 15° snapping
 - One-sided scaling by default, with a **Both sides** switch for centered scaling
-- Numeric inspector with YXZ Euler rotation
+- Hold **Shift** while dragging to bypass snapping
+- Movable pivot for rotation and scaling (the model stays in place)
+- Numeric inspector with YXZ Euler rotation and pivot fields
 - Outliner with content previews
 - Resizable outliner, right dock, and palette panels (sizes persist)
 - Searchable block and item palettes with real thumbnails in the right sidebar
@@ -57,7 +59,8 @@ On Windows, if PowerShell blocks `npm.ps1`, use `npm.cmd` instead.
 
 | Key | Action |
 |---|---|
-| `V` / `R` / `S` | Move / rotate / scale tool |
+| `V` / `R` / `S` / `P` | Move / rotate / scale / pivot tool |
+| `Shift` (while dragging) | Bypass snapping |
 | `F` | Frame selection |
 | `G` | Toggle grid |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
