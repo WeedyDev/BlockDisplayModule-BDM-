@@ -2,10 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AlertTriangle,
+  ArrowRight,
   Box,
   CheckCircle2,
   ExternalLink,
   FileArchive,
+  FolderOpen,
   HardDriveDownload,
   Loader2,
   Package,
@@ -15,26 +17,47 @@ import {
   X,
 } from '@lucide/vue'
 import { useAssetsStore } from '../minecraft/assets'
+import { SUPPORTED_VERSIONS } from '../minecraft/versions'
 
 const store = useAssetsStore()
 
 const eulaChecked = ref(false)
-const fileInput = ref<HTMLInputElement | null>(null)
+const testingWarning = ref(false)
+const jarInput = ref<HTMLInputElement | null>(null)
+const zipInput = ref<HTMLInputElement | null>(null)
+const folderInput = ref<HTMLInputElement | null>(null)
 
-const isInstalled = computed(
-  () => store.status === 'ready' && store.installedVersion === store.version,
-)
+const isInstalled = computed(() => store.ready)
 
 const versions = computed(() => {
-  const list = store.availableVersions.length ? store.availableVersions : [store.version]
+  const list = store.availableVersions.length ? store.availableVersions : [...SUPPORTED_VERSIONS]
   return list.includes(store.version) ? list : [store.version, ...list]
 })
 
-const sizeLabel = computed(() =>
-  store.installedSize ? `${(store.installedSize / (1024 * 1024)).toFixed(1)} MB` : '',
-)
+const sizeLabel = computed(() => formatSize(store.installedSize))
+
+const sourceLabel = computed(() => {
+  switch (store.sourceKind) {
+    case 'folder':
+      return 'Folder'
+    case 'zip':
+      return 'Resource pack'
+    case 'client':
+      return 'Client jar'
+    case 'download':
+      return 'Mojang download'
+    default:
+      return 'Assets'
+  }
+})
 
 const percent = computed(() => Math.round(store.progress * 100))
+
+function formatSize(bytes: number): string {
+  if (!bytes) return ''
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 function close() {
   store.closeDialog()
@@ -45,8 +68,35 @@ function accept() {
   store.acceptEula()
 }
 
-function chooseFile() {
-  fileInput.value?.click()
+function decline() {
+  // Declining the EULA drops straight into the editor with placeholder assets.
+  testingWarning.value = false
+  close()
+}
+
+function requestTesting() {
+  testingWarning.value = true
+}
+
+function cancelTesting() {
+  testingWarning.value = false
+}
+
+function startTesting() {
+  testingWarning.value = false
+  close()
+}
+
+function chooseJar() {
+  jarInput.value?.click()
+}
+
+function chooseZip() {
+  zipInput.value?.click()
+}
+
+function chooseFolder() {
+  folderInput.value?.click()
 }
 
 async function handleFile(event: Event) {
@@ -57,13 +107,23 @@ async function handleFile(event: Event) {
   await store.installFile(file)
 }
 
+async function handleFolder(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (!files.length) return
+
+  const firstPath = files[0]?.webkitRelativePath ?? ''
+  const folderName = firstPath.split('/')[0] || 'Local folder'
+  await store.installFolder(files, folderName)
+}
+
 function handleKey(event: KeyboardEvent) {
   if (event.key === 'Escape') close()
 }
 
 onMounted(() => {
   window.addEventListener('keydown', handleKey)
-  if (store.eulaAccepted) void store.ensureManifest()
 })
 
 onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
@@ -77,7 +137,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
           <span class="modal-icon"><HardDriveDownload :size="16" /></span>
           <div>
             <h2>Minecraft assets</h2>
-            <p>Official models and textures, loaded from Mojang</p>
+            <p>Actual models and textures from files you own</p>
           </div>
         </div>
         <button class="icon-button" title="Close" @click="close"><X :size="16" /></button>
@@ -88,18 +148,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
           <div class="eula-hero">
             <span class="hero-icon"><ShieldCheck :size="22" /></span>
             <div>
-              <h3>Before downloading Minecraft assets</h3>
+              <h3>Before loading Minecraft assets</h3>
               <p>
-                Block Display Maker does not host or bundle any Mojang files. Your browser downloads
-                the official client jar directly from Mojang, keeps it in this browser only, and
-                never uploads it.
+                Block Display Maker does not host or bundle any Mojang files. Load models and
+                textures from a Minecraft client jar or resource pack you already own. Everything
+                stays in this browser and is never uploaded.
               </p>
             </div>
           </div>
 
           <div class="eula-points">
-            <div><CheckCircle2 :size="13" /> Official assets stay on your computer</div>
-            <div><CheckCircle2 :size="13" /> The raw jar is cached in browser storage</div>
+            <div><CheckCircle2 :size="13" /> Use a client .jar, resource pack .zip, or folder</div>
+            <div><CheckCircle2 :size="13" /> Files are cached in your browser only</div>
             <div><CheckCircle2 :size="13" /> Nothing is sent to a server</div>
           </div>
 
@@ -119,6 +179,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
               <HardDriveDownload :size="14" />
               Accept &amp; continue
             </button>
+            <button class="ghost-button" @click="decline">
+              Decline &amp; use placeholders
+            </button>
           </div>
 
           <div class="notice">
@@ -134,7 +197,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
         <template v-else>
           <div class="version-row">
             <label class="version-picker">
-              <span>Minecraft version</span>
+              <span>Target version <small>used for exported NBT</small></span>
               <div class="select-wrap">
                 <select
                   :value="store.version"
@@ -147,16 +210,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
                 </select>
               </div>
             </label>
-
-            <button
-              class="primary-button"
-              :disabled="store.busy || isInstalled"
-              @click="store.download()"
-            >
-              <Loader2 v-if="store.busy" :size="14" class="spin" />
-              <HardDriveDownload v-else :size="14" />
-              {{ isInstalled ? 'Installed' : store.busy ? 'Working…' : 'Download & install' }}
-            </button>
+            <span class="version-hint">
+              Client jars fill this in automatically when they contain <code>version.json</code>.
+            </span>
           </div>
 
           <div v-if="store.busy" class="progress-card">
@@ -186,19 +242,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
             <div class="ready-head">
               <span class="ready-icon"><CheckCircle2 :size="17" /></span>
               <div>
-                <strong>Minecraft {{ store.installedVersion }} assets are ready</strong>
-                <p>Actual block and item models are now used in the viewport and palettes.</p>
+                <strong>{{ store.sourceName ?? `Minecraft ${store.installedVersion}` }} is ready</strong>
+                <p>
+                  Using real models and textures. {{ sourceLabel }} · Minecraft
+                  {{ store.installedVersion }} export target.
+                </p>
               </div>
             </div>
             <div class="ready-stats">
               <span><Box :size="12" /> {{ store.blockCount.toLocaleString() }} blocks</span>
               <span><Package :size="12" /> {{ store.itemCount.toLocaleString() }} items</span>
-              <span class="mono">{{ sizeLabel }}</span>
+              <span v-if="sizeLabel" class="mono">{{ sizeLabel }}</span>
             </div>
             <div class="ready-actions">
-              <button class="ghost-button" :disabled="store.busy" @click="store.download()">
-                Re-download
-              </button>
               <button class="ghost-button danger" @click="store.remove()">
                 <Trash2 :size="12" />
                 Remove cached assets
@@ -206,32 +262,119 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
             </div>
           </div>
 
-          <div v-else class="idle-card">
-            <span class="idle-icon"><FileArchive :size="20" /></span>
-            <div>
-              <strong>No assets installed for {{ store.version }}</strong>
-              <p>
-                Download the official client jar to render real block and item models. The first
-                download is about 43 MB and is cached in this browser.
-              </p>
+          <div v-if="store.warning" class="warning-card">
+            <AlertTriangle :size="14" />
+            <p>{{ store.warning }}</p>
+          </div>
+
+          <div class="source-section">
+            <div class="section-head">
+              <div>
+                <h3>{{ isInstalled ? 'Replace assets' : 'Add Minecraft assets' }}</h3>
+                <p>
+                  Choose a client jar, a resource pack, or a folder. Packs with only custom textures
+                  work too — their textures become a palette.
+                </p>
+              </div>
+            </div>
+
+            <div class="source-grid">
+              <div class="source-card">
+                <span class="source-icon jar"><FileArchive :size="19" /></span>
+                <strong>Client .jar</strong>
+                <p>Full vanilla block and item models plus textures.</p>
+                <button class="secondary-button" :disabled="store.busy" @click="chooseJar">
+                  <Upload :size="13" />
+                  Choose .jar
+                </button>
+              </div>
+
+              <div class="source-card">
+                <span class="source-icon pack"><Package :size="19" /></span>
+                <strong>Resource pack .zip</strong>
+                <p>Vanilla-style or custom pack with models and textures.</p>
+                <button class="secondary-button" :disabled="store.busy" @click="chooseZip">
+                  <Upload :size="13" />
+                  Choose .zip
+                </button>
+              </div>
+
+              <div class="source-card">
+                <span class="source-icon folder"><FolderOpen :size="19" /></span>
+                <strong>Folder</strong>
+                <p>A resource pack folder or a folder containing <code>assets/minecraft</code>.</p>
+                <button class="secondary-button" :disabled="store.busy" @click="chooseFolder">
+                  <Upload :size="13" />
+                  Choose folder
+                </button>
+              </div>
+            </div>
+
+            <div class="download-row">
+              <div>
+                <strong>Don’t have the files handy?</strong>
+                <p>Download the official client jar from Mojang after accepting the EULA.</p>
+              </div>
+              <button class="ghost-button" :disabled="store.busy" @click="store.download()">
+                <Loader2 v-if="store.busy" :size="12" class="spin" />
+                <HardDriveDownload v-else :size="12" />
+                Download from Mojang
+              </button>
+            </div>
+
+            <div v-if="!isInstalled" class="testing-row">
+              <span>No textures yet? Try the editor with placeholder colors.</span>
+              <button class="ghost-button" :disabled="store.busy" @click="requestTesting">
+                Testing
+              </button>
+            </div>
+
+            <div v-if="testingWarning" class="warning-card testing-warning">
+              <AlertTriangle :size="14" />
+              <div>
+                <strong>Boot without Minecraft textures?</strong>
+                <p>
+                  Blocks and items will use flat placeholder colors instead of real textures. You
+                  can load a jar, pack, or folder later from this menu.
+                </p>
+                <div class="testing-actions">
+                  <button class="secondary-button" @click="cancelTesting">Cancel</button>
+                  <button class="primary-button" @click="startTesting">
+                    <ArrowRight :size="13" />
+                    Boot without assets
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="upload-row">
-            <div>
-              <strong>Already have a client jar?</strong>
-              <p>Use a jar you already own instead of downloading.</p>
-            </div>
-            <button class="secondary-button" :disabled="store.busy" @click="chooseFile">
-              <Upload :size="13" />
-              Upload .jar
-            </button>
-            <input ref="fileInput" type="file" accept=".jar,application/java-archive" hidden @change="handleFile" />
-          </div>
+          <input
+            ref="jarInput"
+            type="file"
+            accept=".jar,application/java-archive"
+            hidden
+            @change="handleFile"
+          />
+          <input
+            ref="zipInput"
+            type="file"
+            accept=".zip,application/zip,application/x-zip-compressed"
+            hidden
+            @change="handleFile"
+          />
+          <input
+            ref="folderInput"
+            type="file"
+            webkitdirectory
+            directory
+            multiple
+            hidden
+            @change="handleFolder"
+          />
 
           <p class="legal-line">
-            Assets are downloaded from Mojang only after acceptance and are stored in this browser.
-            Block Display Maker is not an official Minecraft product.
+            Files stay on your computer and in this browser’s storage. Nothing is uploaded. Block
+            Display Maker is not an official Minecraft product.
           </p>
         </template>
       </div>
@@ -409,6 +552,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
 .eula-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .notice {
@@ -433,6 +579,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .version-picker {
@@ -441,6 +588,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
   gap: 5px;
   font-size: 10.5px;
   color: var(--text-dim);
+
+  small {
+    color: var(--text-faint);
+    font-size: 9.5px;
+  }
+}
+
+.version-hint {
+  flex: 1 1 220px;
+  padding-bottom: 7px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--text-faint);
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--text-dim);
+  }
 }
 
 .select-wrap select {
@@ -558,6 +724,63 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
   }
 }
 
+.warning-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid rgba(200, 160, 74, 0.28);
+  border-radius: 7px;
+  background: rgba(200, 160, 74, 0.07);
+  color: var(--text-dim);
+
+  svg {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    color: #d4b064;
+  }
+
+  p {
+    margin: 0;
+    font-size: 10.5px;
+    line-height: 1.5;
+  }
+}
+
+.testing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--text-faint);
+
+  .ghost-button {
+    flex: 0 0 auto;
+  }
+}
+
+.testing-warning {
+  strong {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #d4b064;
+  }
+
+  p {
+    margin-top: 2px;
+  }
+}
+
+.testing-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
 .ready-card {
   display: flex;
   flex-direction: column;
@@ -648,14 +871,46 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
   }
 }
 
-.idle-card,
-.upload-row {
+.source-section {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 10px;
-  padding: 11px;
-  border: 1px dashed var(--border-strong);
+  padding: 12px;
+  border: 1px solid var(--border);
   border-radius: 8px;
+  background: var(--bg-inset);
+}
+
+.section-head {
+  h3 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  p {
+    margin: 3px 0 0;
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: var(--text-faint);
+  }
+}
+
+.source-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.source-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-panel);
 
   strong {
     font-size: 11.5px;
@@ -663,32 +918,72 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
   }
 
   p {
-    margin: 2px 0 0;
-    font-size: 10.5px;
+    margin: 0;
+    flex: 1;
+    font-size: 10px;
     line-height: 1.5;
     color: var(--text-faint);
   }
-}
 
-.idle-icon {
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  border-radius: 9px;
-  color: var(--text-faint);
-  background: var(--bg-inset);
-  border: 1px solid var(--border);
-}
-
-.upload-row {
-  border-style: solid;
-  border-color: var(--border);
-  background: var(--bg-inset);
+  code {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--text-dim);
+  }
 
   .secondary-button {
-    margin-left: auto;
+    width: 100%;
+    justify-content: center;
+    margin-top: 2px;
+  }
+}
+
+.source-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+
+  &.jar {
+    color: #ffb86b;
+    background: rgba(255, 184, 107, 0.08);
+    border-color: rgba(255, 184, 107, 0.2);
+  }
+
+  &.pack {
+    color: #8fb4ff;
+    background: rgba(90, 140, 255, 0.09);
+    border-color: rgba(120, 160, 255, 0.2);
+  }
+
+  &.folder {
+    color: #8ce89d;
+    background: rgba(140, 232, 157, 0.08);
+    border-color: rgba(140, 232, 157, 0.2);
+  }
+}
+
+.download-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+
+  strong {
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  p {
+    margin: 2px 0 0;
+    font-size: 10px;
+    color: var(--text-faint);
+  }
+
+  .ghost-button {
     flex: 0 0 auto;
   }
 }
@@ -726,6 +1021,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
 
   .select-wrap select {
     width: 100%;
+  }
+
+  .source-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .download-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 </style>

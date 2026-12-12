@@ -1,5 +1,14 @@
 import { inflateSync } from 'fflate'
 
+export interface AssetReader {
+  readonly byteLength: number
+  has(name: string): boolean
+  names(prefix?: string): string[]
+  read(name: string): Uint8Array
+  readText(name: string): string
+  readJSON<T>(name: string): T
+}
+
 interface ZipEntry {
   name: string
   method: number
@@ -20,7 +29,7 @@ const MAX_COMMENT = 0xffff
  * waste tens of megabytes, so this reader only parses the central directory and
  * inflates individual entries on demand.
  */
-export class ZipReader {
+export class ZipReader implements AssetReader {
   private readonly bytes: Uint8Array
   private readonly entries = new Map<string, ZipEntry>()
   private readonly cache = new Map<string, Uint8Array>()
@@ -35,18 +44,20 @@ export class ZipReader {
   }
 
   has(name: string): boolean {
-    return this.entries.has(name)
+    return this.entries.has(normalizeAssetPath(name))
   }
 
   names(prefix?: string): string[] {
+    const normalized = prefix ? normalizeAssetPath(prefix) : ''
     const result: string[] = []
     for (const name of this.entries.keys()) {
-      if (!prefix || name.startsWith(prefix)) result.push(name)
+      if (!normalized || name.startsWith(normalized)) result.push(name)
     }
     return result
   }
 
   read(name: string): Uint8Array {
+    name = normalizeAssetPath(name)
     const cached = this.cache.get(name)
     if (cached) return cached
 
@@ -125,7 +136,9 @@ export class ZipReader {
       const commentLength = u16(view, offset + 32)
       const localOffset = u32(view, offset + 42)
       const nameStart = offset + 46
-      const name = decoder.decode(this.bytes.subarray(nameStart, nameStart + nameLength))
+      const name = normalizeAssetPath(
+        decoder.decode(this.bytes.subarray(nameStart, nameStart + nameLength)),
+      )
 
       if (!name.endsWith('/')) {
         this.entries.set(name, {
@@ -148,4 +161,93 @@ function u16(view: DataView, offset: number): number {
 
 function u32(view: DataView, offset: number): number {
   return view.getUint32(offset, true)
+}
+
+const MODEL_ROOTS = ['textures', 'models', 'blockstates', 'items', 'lang']
+
+const TEXTURE_ROOTS = [
+  'block',
+  'item',
+  'entity',
+  'gui',
+  'painting',
+  'particle',
+  'font',
+  'misc',
+  'environment',
+  'colormap',
+  'effect',
+]
+
+/**
+ * Resource packs can be zipped as a folder, opened from an `assets` directory,
+ * or even dropped in as a plain `textures` folder. Normalize all of those to
+ * the `assets/<namespace>/...` layout used by the asset library.
+ */
+export function normalizeAssetPath(raw: string): string {
+  const path = raw.replace(/\\/g, '/').replace(/^\.?\//, '')
+  const segments = path.split('/').filter((segment) => segment && segment !== '.')
+
+  const assetsIndex = segments.indexOf('assets')
+  if (assetsIndex !== -1) return segments.slice(assetsIndex).join('/')
+
+  if (segments[0] === 'minecraft') {
+    return ['assets', ...segments].join('/')
+  }
+
+  const modelIndex = segments.findIndex((segment) => MODEL_ROOTS.includes(segment))
+  if (modelIndex !== -1) {
+    return ['assets', 'minecraft', ...segments.slice(modelIndex)].join('/')
+  }
+
+  const textureIndex = segments.findIndex((segment) => TEXTURE_ROOTS.includes(segment))
+  if (textureIndex !== -1) {
+    return ['assets', 'minecraft', 'textures', ...segments.slice(textureIndex)].join('/')
+  }
+
+  return segments.join('/')
+}
+
+/** In-memory asset source used for folder uploads and restored folder snapshots. */
+export class MemoryReader implements AssetReader {
+  private readonly entries = new Map<string, Uint8Array>()
+  readonly byteLength: number
+
+  constructor(entries: Iterable<{ path: string; bytes: Uint8Array }>) {
+    let total = 0
+    for (const entry of entries) {
+      const path = normalizeAssetPath(entry.path)
+      if (!path) continue
+      this.entries.set(path, entry.bytes)
+      total += entry.bytes.byteLength
+    }
+    this.byteLength = total
+  }
+
+  has(name: string): boolean {
+    return this.entries.has(normalizeAssetPath(name))
+  }
+
+  names(prefix?: string): string[] {
+    const normalized = prefix ? normalizeAssetPath(prefix) : ''
+    const result: string[] = []
+    for (const name of this.entries.keys()) {
+      if (!normalized || name.startsWith(normalized)) result.push(name)
+    }
+    return result
+  }
+
+  read(name: string): Uint8Array {
+    const bytes = this.entries.get(normalizeAssetPath(name))
+    if (!bytes) throw new Error(`Asset entry not found: ${name}`)
+    return bytes
+  }
+
+  readText(name: string): string {
+    return new TextDecoder().decode(this.read(name))
+  }
+
+  readJSON<T>(name: string): T {
+    return JSON.parse(this.readText(name)) as T
+  }
 }

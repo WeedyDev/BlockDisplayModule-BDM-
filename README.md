@@ -42,15 +42,19 @@ On Windows, if PowerShell blocks `npm.ps1`, use `npm.cmd` instead.
 - Add / select / duplicate / delete / rename / hide / lock
 - Move, rotate, scale, and pivot gizmos with 1/16 block and 15° snapping
 - One-sided scaling by default, with a **Both sides** switch for centered scaling
+- Vertex snapping to half-block grid cells while resizing (when the grid is visible)
 - Hold **Shift** while dragging to bypass snapping
 - Movable pivot for rotation and scaling (the model stays in place)
 - Numeric inspector with YXZ Euler rotation and pivot fields
 - Outliner with content previews
 - Resizable outliner, right dock, and palette panels (sizes persist)
 - Searchable block and item palettes with real thumbnails in the right sidebar
-- Official Mojang client-jar download after EULA acceptance, with SHA-1 verification
-- Jar upload fallback and IndexedDB caching across reloads
+- First-visit EULA prompt, then load assets from a client jar, resource pack `.zip`, or folder
+- **Testing** mode and EULA decline for exploring with placeholder colors and no textures
+- Optional Mojang client-jar download with SHA-1 verification
+- Client jar and pack caching in IndexedDB across reloads
 - Real block/item models and textures for **Minecraft 26.4 and 1.21.x**
+- Texture-only resource packs become a working texture palette
 - Undo/redo, keyboard shortcuts, autosave to `localStorage`
 - Export `summon` commands and `.mcfunction`
 - 26.4 `{id, properties}` and 1.21.x `{Name, Properties}` block-state serialization
@@ -78,8 +82,9 @@ In the repository settings, set **Pages → Build and deployment → Source** to
 This project is not an official Minecraft product. It is not approved by or associated with Mojang or
 Microsoft. Minecraft is a trademark of Mojang Synergies AB.
 
-The site does not host or redistribute Minecraft assets. The user's browser downloads the official
-client jar from Mojang after accepting the EULA, verifies its SHA-1, and caches it locally in
-IndexedDB. Nothing is uploaded to a server.
+The site does not host or redistribute Minecraft assets. After the user accepts the EULA, assets are
+loaded from files the user already owns (a client jar, resource pack, or folder) and cached locally in
+IndexedDB. Users may instead download the official client jar from Mojang, which is verified with
+SHA-1. Nothing is uploaded to a server.
 
 See [`PLAN.md`](./PLAN.md) for the full architecture and roadmap.

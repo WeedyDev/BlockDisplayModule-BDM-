@@ -1,7 +1,7 @@
 # Block Display Maker — Project Plan
 
 > **Session memory file.** Read this first after a restart.
-> Last updated: **2026-12-11**
+> Last updated: **2026-12-12**
 > Status: **M0–M2 implemented** — editor shell, display editing, and the official Mojang asset pipeline
 > are working. Custom textures (M4) and final calibration (M5) remain.
 
@@ -39,12 +39,12 @@ It lets the user:
 1. Create a scene of block displays and item displays.
 2. Move, rotate, and scale each display in 3D with gizmos and numeric fields.
 3. Preview the actual Minecraft block/item models.
-4. Download official Minecraft assets from Mojang at runtime after accepting the EULA.
+4. Load Minecraft assets from a client jar, resource pack `.zip`, or folder they already own after accepting the EULA.
 5. Apply any vanilla block texture/state, or a custom texture, to each display.
 6. Export Minecraft Java `summon` commands that reproduce the scene with the exact same transforms.
 7. Create custom pixel-art textures and download a resource pack that makes them work in-game.
 
-The site **does not host or redistribute Minecraft assets**. Assets are downloaded from Mojang’s public CDN at the user’s request and cached locally in the browser.
+The site **does not host or redistribute Minecraft assets**. Assets are loaded from files the user already owns and cached locally in the browser in IndexedDB. A user may also download the official client jar from Mojang’s public CDN on request, verified with SHA-1.
 
 ---
 
@@ -201,9 +201,12 @@ Default practical capacity: **~30–40 custom block-display textures**. Exceedin
 - Add/select/duplicate/delete/rename/hide/lock displays
 - Move/rotate/scale with gizmos and numeric inspector
 - Grid, axes, camera presets, orthographic/perspective
+- Vertex snapping to half-block grid cells when the grid is visible
+- Placeholder testing mode (including EULA decline) without loading textures
 - Undo/redo
 - Save/load projects
-- EULA gate and Mojang version/client-jar download
+- EULA gate and asset loading from a client jar, resource pack, or folder
+- Optional Mojang version/client-jar download
 - Client jar extraction, caching, block and item catalogs
 - Actual block/item model preview
 - Vanilla block/item texture assignment

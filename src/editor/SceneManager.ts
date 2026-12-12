@@ -12,6 +12,9 @@ type ProjectStore = ReturnType<typeof useProjectStore>
 type ViewPreset = 'home' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom'
 
 const MIN_SCALE = MIN_SIZE
+const GRID_EXTENT = 28
+const GRID_DIVISIONS = 56
+const GRID_CELL = GRID_EXTENT / GRID_DIVISIONS
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0
@@ -128,7 +131,7 @@ export class SceneManager {
     rim.position.set(0, 4, -14)
     this.scene.add(rim)
 
-    this.grid = new THREE.GridHelper(28, 28, 0x3f4854, 0x252a32)
+    this.grid = new THREE.GridHelper(GRID_EXTENT, GRID_DIVISIONS, 0x3f4854, 0x252a32)
     const gridMaterial = this.grid.material as THREE.Material
     gridMaterial.transparent = true
     gridMaterial.opacity = 0.72
@@ -360,6 +363,97 @@ export class SceneManager {
       offset.z / Math.max(scale.z, MIN_SCALE),
     )
     content.position.copy(offset)
+  }
+
+  /** Local, unscaled extent of the rendered model (used for flat-axis checks). */
+  private contentBaseExtents(object: THREE.Object3D): THREE.Vector3 {
+    const content = object.userData.content as THREE.Group | undefined
+    if (!content) return new THREE.Vector3(1, 1, 1)
+
+    object.updateWorldMatrix(true, true)
+    const inverse = new THREE.Matrix4().copy(object.matrixWorld).invert()
+    const matrix = new THREE.Matrix4()
+    const bounds = new THREE.Box3()
+    const box = new THREE.Box3()
+
+    content.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return
+      if (!child.geometry.boundingBox) child.geometry.computeBoundingBox()
+      if (!child.geometry.boundingBox) return
+      box.copy(child.geometry.boundingBox)
+      matrix.multiplyMatrices(inverse, child.matrixWorld)
+      box.applyMatrix4(matrix)
+      bounds.union(box)
+    })
+
+    if (bounds.isEmpty()) return new THREE.Vector3(1, 1, 1)
+    return bounds.getSize(new THREE.Vector3())
+  }
+
+  /**
+   * Snap resized geometry to the visible grid. For an axis-aligned one-sided
+   * drag this snaps the moving vertex to the nearest world grid line; other
+   * cases fall back to snapping the local dimension to a multiple of the cell.
+   */
+  private snapScaleToGrid(
+    object: THREE.Object3D,
+    axis: 0 | 1 | 2 | null,
+    size: THREE.Vector3,
+  ): void {
+    const base = this.contentBaseExtents(object)
+    const drag = this.transformDrag
+    const uniform = axis === null
+
+    if (!uniform && drag && !this.store.scaleBothSides) {
+      const extent = base.getComponent(axis)
+      if (extent > 1e-4) {
+        const rotation = drag.startQuaternion
+        const axisWorld = new THREE.Vector3().setComponent(axis, 1).applyQuaternion(rotation)
+        let dominant = 0
+        for (let index = 1; index < 3; index++) {
+          if (Math.abs(axisWorld.getComponent(index)) > Math.abs(axisWorld.getComponent(dominant))) {
+            dominant = index
+          }
+        }
+
+        if (Math.abs(axisWorld.getComponent(dominant)) > 0.999) {
+          const startLength = extent * Math.max(drag.startScale.getComponent(axis), MIN_SCALE)
+          const localCenter = drag.startCenter
+            .clone()
+            .sub(drag.startPivot)
+            .applyQuaternion(rotation.clone().invert())
+          const fixedLocal = localCenter.getComponent(axis) - drag.sign * startLength * 0.5
+          const fixedWorld = drag.startPivot
+            .clone()
+            .add(new THREE.Vector3().setComponent(axis, fixedLocal).applyQuaternion(rotation))
+          const movingWorld = fixedWorld
+            .clone()
+            .add(
+              axisWorld
+                .clone()
+                .multiplyScalar(drag.sign * size.getComponent(axis) * extent),
+            )
+
+          const snapped = Math.round(movingWorld.getComponent(dominant) / GRID_CELL) * GRID_CELL
+          const signedDelta = snapped - fixedWorld.getComponent(dominant)
+          const denominator = drag.sign * axisWorld.getComponent(dominant)
+          const nextLength = Math.max(MIN_SCALE * extent, signedDelta / denominator)
+          size.setComponent(axis, nextLength / extent)
+          return
+        }
+      }
+    }
+
+    for (let index = 0; index < 3; index++) {
+      if (!uniform && index !== axis) continue
+
+      const extent = base.getComponent(index)
+      if (extent <= 1e-4) continue
+
+      const current = size.getComponent(index) * extent
+      const snapped = Math.max(GRID_CELL, Math.round(current / GRID_CELL) * GRID_CELL)
+      size.setComponent(index, snapped / extent)
+    }
   }
 
   private detachGizmo(): void {
@@ -801,6 +895,11 @@ export class SceneManager {
     )
     object.scale.copy(size)
 
+    if (drag.tool === 'scale' && this.store.gridVisible && !this.snapBypass) {
+      this.snapScaleToGrid(object, drag.axis, size)
+      object.scale.copy(size)
+    }
+
     if (drag.tool === 'translate') {
       pivot.copy(object.position)
       center.copy(drag.startCenter).add(object.position.clone().sub(drag.startPivot))
@@ -828,7 +927,14 @@ export class SceneManager {
         const axis = drag.axis as 0 | 1 | 2
         const delta = size.getComponent(axis) - drag.startScale.getComponent(axis)
         const offset = new THREE.Vector3()
-        offset.setComponent(axis, delta * 0.5 * drag.sign)
+
+        // Flat item sprites have no thickness on one local axis. Scaling that
+        // axis cannot make them visibly larger, so do not translate their
+        // center along it (otherwise the sprite appears to slide forward).
+        const extent = this.contentBaseExtents(object).getComponent(axis)
+        const visibleExtent = extent * Math.max(drag.startScale.getComponent(axis), MIN_SCALE)
+        if (visibleExtent > 1e-4) offset.setComponent(axis, delta * 0.5 * drag.sign)
+
         offset.applyQuaternion(rotation)
         center.copy(drag.startCenter).add(offset)
       }

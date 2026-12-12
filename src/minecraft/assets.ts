@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
 import { del as idbDelete, get as idbGet, set as idbSet } from 'idb-keyval'
-import { ZipReader } from './zip'
+import { MemoryReader, normalizeAssetPath, ZipReader, type AssetReader } from './zip'
 import {
   fetchManifest,
+  SUPPORTED_VERSIONS,
   supportedReleases,
   type VersionDetails,
   type VersionManifest,
@@ -29,6 +30,7 @@ const EULA_KEY = 'bdm.eula.v1'
 const META_KEY = 'bdm.assets.meta.v1'
 const VERSION_KEY = 'bdm.assets.version.v1'
 const jarKey = (version: string): string => `bdm.jar.${version}`
+const folderKey = (version: string): string => `bdm.folder.${version}`
 
 export type AssetStatus =
   | 'idle'
@@ -39,10 +41,20 @@ export type AssetStatus =
   | 'ready'
   | 'error'
 
+export type AssetSourceKind = 'client' | 'zip' | 'folder' | 'download'
+
 interface StoredMeta {
   version: string
   size: number
   downloadedAt: number
+  sourceName?: string
+  sourceKind?: AssetSourceKind
+  entryCount?: number
+}
+
+interface StoredFolderEntry {
+  path: string
+  blob: Blob
 }
 
 export interface Catalog {
@@ -55,7 +67,7 @@ export interface Catalog {
  * counts and status through the Pinia store below.
  */
 class AssetLibrary {
-  reader: ZipReader | null = null
+  reader: AssetReader | null = null
   version: string | null = null
   revision = 0
 
@@ -69,7 +81,7 @@ class AssetLibrary {
     return this.reader !== null
   }
 
-  use(reader: ZipReader, version: string): void {
+  use(reader: AssetReader, version: string): void {
     this.clearIconUrls()
     this.reader = reader
     this.version = version
@@ -94,10 +106,20 @@ class AssetLibrary {
     if (!reader) return { blocks: [], items: [] }
 
     const lang = this.readLang()
-    const blockPaths = reader
+    let blockPaths = reader
       .names('assets/minecraft/blockstates/')
       .filter((name) => name.endsWith('.json'))
       .map((name) => name.slice('assets/minecraft/blockstates/'.length, -'.json'.length))
+
+    // A textures-only resource pack has no blockstates. Build a usable palette
+    // from the block textures so the pack still works on its own.
+    if (!blockPaths.length) {
+      blockPaths = reader
+        .names('assets/minecraft/textures/block/')
+        .filter((name) => name.endsWith('.png'))
+        .map((name) => name.slice('assets/minecraft/textures/block/'.length, -'.png'.length))
+        .filter((path) => path && !path.includes('/'))
+    }
 
     const modernItems = reader
       .names('assets/minecraft/items/')
@@ -130,6 +152,16 @@ class AssetLibrary {
         if (path === 'air' || !modelPaths.has(path)) continue
         ids.add(`minecraft:${path}`)
       }
+
+      // Texture-only packs: expose each item texture as a sprite item.
+      if (!ids.size) {
+        for (const name of reader.names('assets/minecraft/textures/item/')) {
+          if (!name.endsWith('.png')) continue
+          const path = name.slice('assets/minecraft/textures/item/'.length, -'.png'.length)
+          if (path && !path.includes('/')) ids.add(`minecraft:${path}`)
+        }
+      }
+
       itemIds = [...ids]
     }
 
@@ -175,7 +207,14 @@ class AssetLibrary {
     try {
       state = reader.readJSON<BlockStateJson>(statePath)
     } catch {
-      return []
+      const texture = this.blockFallbackTexture(blockId)
+      if (!texture) return []
+      const groups = buildMeshData(
+        { id: blockId, textures: { all: texture }, elements: [], display: {} },
+        'cube',
+      )
+      if (groups.length) this.meshCache.set(key, groups)
+      return groups
     }
 
     const variants = selectBlockVariant(state, properties)
@@ -298,11 +337,11 @@ class AssetLibrary {
         `assets/${namespace}/blockstates/${path}.json`,
       )
       const variant = selectBlockVariant(state, {})[0]
-      if (!variant) return null
+      if (!variant) return this.blockFallbackTexture(id)
       const model = resolveModel(variant.model, (model) => this.readModel(model))
-      return pickBlockIconTexture(model.textures)
+      return pickBlockIconTexture(model.textures) ?? this.blockFallbackTexture(id)
     } catch {
-      return null
+      return this.blockFallbackTexture(id)
     }
   }
 
@@ -379,6 +418,17 @@ class AssetLibrary {
     if (!reader) return null
     const { namespace, path } = splitResourceId(itemId)
     for (const folder of ['item', 'block']) {
+      const candidate = `${namespace === 'minecraft' ? '' : `${namespace}:`}${folder}/${path}`
+      if (reader.has(`assets/${namespace}/textures/${folder}/${path}.png`)) return candidate
+    }
+    return null
+  }
+
+  private blockFallbackTexture(blockId: string): string | null {
+    const reader = this.reader
+    if (!reader) return null
+    const { namespace, path } = splitResourceId(blockId)
+    for (const folder of ['block', 'item']) {
       const candidate = `${namespace === 'minecraft' ? '' : `${namespace}:`}${folder}/${path}`
       if (reader.has(`assets/${namespace}/textures/${folder}/${path}.png`)) return candidate
     }
@@ -516,10 +566,14 @@ export const useAssetsStore = defineStore('assets', {
     message: '',
     progress: 0,
     error: null as string | null,
+    warning: null as string | null,
     version: localStorage.getItem(VERSION_KEY) ?? '26.4',
-    availableVersions: [] as string[],
+    availableVersions: [...SUPPORTED_VERSIONS] as string[],
+    manifestLoaded: false,
     installedVersion: null as string | null,
     installedSize: 0,
+    sourceName: null as string | null,
+    sourceKind: null as AssetSourceKind | null,
     blocks: [] as BlockEntry[],
     items: [] as ItemEntry[],
     revision: 0,
@@ -552,7 +606,6 @@ export const useAssetsStore = defineStore('assets', {
   actions: {
     openDialog() {
       this.dialogOpen = true
-      if (this.eulaAccepted) void this.ensureManifest()
     },
 
     closeDialog() {
@@ -562,7 +615,6 @@ export const useAssetsStore = defineStore('assets', {
     acceptEula() {
       localStorage.setItem(EULA_KEY, 'yes')
       this.eulaAccepted = true
-      void this.ensureManifest()
     },
 
     setVersion(version: string) {
@@ -572,10 +624,11 @@ export const useAssetsStore = defineStore('assets', {
 
     async ensureManifest(): Promise<VersionManifest | null> {
       if (!this.eulaAccepted) return null
-      if (this.availableVersions.length) return null
+      if (this.manifestLoaded) return null
       try {
         const manifest = await fetchManifest()
         this.availableVersions = supportedReleases(manifest)
+        this.manifestLoaded = true
         return manifest
       } catch (error) {
         this.error = errorMessage(error)
@@ -590,6 +643,7 @@ export const useAssetsStore = defineStore('assets', {
       }
 
       this.error = null
+      this.warning = null
       this.progress = 0
       this.status = 'manifest'
       this.message = 'Reading Mojang version manifest…'
@@ -597,6 +651,7 @@ export const useAssetsStore = defineStore('assets', {
       try {
         const manifest = await fetchManifest()
         this.availableVersions = supportedReleases(manifest)
+        this.manifestLoaded = true
         const entry = manifest.versions.find((candidate) => candidate.id === this.version)
         if (!entry) throw new Error(`Minecraft ${this.version} was not found in the manifest`)
 
@@ -623,10 +678,7 @@ export const useAssetsStore = defineStore('assets', {
           throw new Error('Downloaded client jar failed SHA-1 verification. Try again.')
         }
 
-        if (this.installedVersion && this.installedVersion !== this.version) {
-          await idbDelete(jarKey(this.installedVersion))
-        }
-
+        await this.clearStoredSource(this.version)
         await idbSet(
           jarKey(this.version),
           new Blob([toArrayBuffer(bytes)], { type: 'application/java-archive' }),
@@ -635,9 +687,14 @@ export const useAssetsStore = defineStore('assets', {
           version: this.version,
           size: bytes.byteLength,
           downloadedAt: Date.now(),
+          sourceKind: 'download',
+          sourceName: `Minecraft ${this.version} client jar`,
         } satisfies StoredMeta)
 
-        this.install(bytes, this.version)
+        this.install(new ZipReader(bytes), this.version, bytes.byteLength, {
+          kind: 'download',
+          name: `Minecraft ${this.version} client jar`,
+        })
         this.syncProjectVersion()
       } catch (error) {
         this.status = 'error'
@@ -647,55 +704,170 @@ export const useAssetsStore = defineStore('assets', {
     },
 
     async installFile(file: File): Promise<void> {
+      if (!this.eulaAccepted) {
+        this.error = 'Accept the Minecraft EULA before loading assets.'
+        return
+      }
+
       this.error = null
+      this.warning = null
       this.status = 'indexing'
       this.progress = 0
       this.message = `Reading ${file.name}…`
+
       try {
         const bytes = new Uint8Array(await file.arrayBuffer())
-        if (this.installedVersion && this.installedVersion !== this.version) {
-          await idbDelete(jarKey(this.installedVersion))
+        const reader = new ZipReader(bytes)
+        const detected = detectClientVersion(reader)
+        if (detected) this.setVersion(detected)
+
+        const version = this.version
+        const kind: AssetSourceKind = file.name.toLowerCase().endsWith('.jar') ? 'client' : 'zip'
+
+        this.message = `Saving ${file.name} in this browser…`
+        await this.clearStoredSource(version)
+        try {
+          await idbSet(jarKey(version), file)
+          await idbSet(META_KEY, {
+            version,
+            size: bytes.byteLength,
+            downloadedAt: Date.now(),
+            sourceKind: kind,
+            sourceName: file.name,
+          } satisfies StoredMeta)
+        } catch (storageError) {
+          this.warning = `Could not cache ${file.name}: ${errorMessage(storageError)}. Assets will work until you reload.`
         }
-        await idbSet(jarKey(this.version), file)
-        await idbSet(META_KEY, {
-          version: this.version,
-          size: bytes.byteLength,
-          downloadedAt: Date.now(),
-        } satisfies StoredMeta)
-        this.install(bytes, this.version)
+
+        this.install(reader, version, bytes.byteLength, { kind, name: file.name })
         this.syncProjectVersion()
       } catch (error) {
         this.status = 'error'
         this.message = ''
+        this.progress = 0
         this.error = errorMessage(error)
       }
     },
 
-    install(bytes: Uint8Array, version: string) {
+    async installFolder(files: File[], folderName: string): Promise<void> {
+      if (!this.eulaAccepted) {
+        this.error = 'Accept the Minecraft EULA before loading assets.'
+        return
+      }
+
+      this.error = null
+      this.warning = null
+      this.status = 'indexing'
+      this.progress = 0
+      this.message = `Reading ${folderName}…`
+
+      try {
+        const entries: Array<{ path: string; bytes: Uint8Array }> = []
+        let total = 0
+        let index = 0
+
+        for (const file of files) {
+          index++
+          const path = normalizeAssetPath(file.webkitRelativePath || file.name)
+          if (!isAssetFile(path)) continue
+
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          entries.push({ path, bytes })
+          total += bytes.byteLength
+
+          if (entries.length % 40 === 0 || index === files.length) {
+            this.progress = files.length ? index / files.length : 0
+            this.message = `Reading ${folderName} — ${entries.length.toLocaleString()} asset files`
+          }
+        }
+
+        if (!entries.length) {
+          throw new Error(
+            'No Minecraft models or textures were found. Pick a resource pack folder or a folder containing assets/minecraft.',
+          )
+        }
+
+        const version = this.version
+        this.progress = 0
+        this.message = `Saving ${folderName} in this browser…`
+        await this.clearStoredSource(version)
+
+        try {
+          const snapshot: StoredFolderEntry[] = entries.map(({ path, bytes }) => ({
+            path,
+            blob: new Blob([toArrayBuffer(bytes)], { type: 'application/octet-stream' }),
+          }))
+          await idbSet(folderKey(version), snapshot)
+          await idbSet(META_KEY, {
+            version,
+            size: total,
+            downloadedAt: Date.now(),
+            sourceKind: 'folder',
+            sourceName: folderName,
+            entryCount: entries.length,
+          } satisfies StoredMeta)
+        } catch (storageError) {
+          this.warning = `Could not cache ${folderName}: ${errorMessage(storageError)}. Assets will work until you reload.`
+        }
+
+        this.install(new MemoryReader(entries), version, total, {
+          kind: 'folder',
+          name: folderName,
+        })
+        this.syncProjectVersion()
+      } catch (error) {
+        this.status = 'error'
+        this.message = ''
+        this.progress = 0
+        this.error = errorMessage(error)
+      }
+    },
+
+    install(
+      reader: AssetReader,
+      version: string,
+      size: number,
+      source: { kind: AssetSourceKind; name: string },
+    ) {
       try {
         this.status = 'indexing'
         this.progress = 0
-        this.message = 'Indexing block and item catalogs…'
+        this.message = `Indexing ${source.name}…`
 
-        const reader = new ZipReader(bytes)
         assetLibrary.use(reader, version)
         const catalog = assetLibrary.buildCatalog()
 
         this.blocks = catalog.blocks
         this.items = catalog.items
         this.installedVersion = version
-        this.installedSize = bytes.byteLength
+        this.installedSize = size
+        this.sourceName = source.name
+        this.sourceKind = source.kind
         this.version = version
         localStorage.setItem(VERSION_KEY, version)
         this.status = 'ready'
         this.progress = 1
-        this.message = `Minecraft ${version} assets ready`
+        this.message = `${source.name} assets ready`
         this.revision++
       } catch (error) {
         this.status = 'error'
         this.message = ''
         this.progress = 0
         this.error = errorMessage(error)
+      }
+    },
+
+    async clearStoredSource(version: string) {
+      const versions = new Set([version])
+      if (this.installedVersion) versions.add(this.installedVersion)
+      try {
+        for (const entry of versions) {
+          await idbDelete(jarKey(entry))
+          await idbDelete(folderKey(entry))
+        }
+        await idbDelete(META_KEY)
+      } catch {
+        // Ignore storage failures; the in-memory source still works.
       }
     },
 
@@ -715,6 +887,33 @@ export const useAssetsStore = defineStore('assets', {
         const meta = await idbGet<StoredMeta>(META_KEY)
         if (!meta) return
 
+        if (meta.sourceKind === 'folder') {
+          const snapshot = await idbGet<StoredFolderEntry[]>(folderKey(meta.version))
+          if (!snapshot?.length) {
+            await idbDelete(META_KEY)
+            return
+          }
+
+          this.status = 'indexing'
+          this.message = `Restoring ${meta.sourceName ?? 'folder assets'} from browser storage…`
+          this.version = meta.version
+
+          const entries: Array<{ path: string; bytes: Uint8Array }> = []
+          for (const entry of snapshot) {
+            entries.push({
+              path: entry.path,
+              bytes: new Uint8Array(await entry.blob.arrayBuffer()),
+            })
+          }
+
+          this.install(new MemoryReader(entries), meta.version, meta.size, {
+            kind: 'folder',
+            name: meta.sourceName ?? 'Local folder',
+          })
+          this.syncProjectVersion()
+          return
+        }
+
         const jar = await idbGet<Blob>(jarKey(meta.version))
         if (!jar) {
           await idbDelete(META_KEY)
@@ -722,10 +921,14 @@ export const useAssetsStore = defineStore('assets', {
         }
 
         this.status = 'indexing'
-        this.message = `Restoring Minecraft ${meta.version} assets from browser storage…`
+        this.message = `Restoring ${meta.sourceName ?? `Minecraft ${meta.version} assets`} from browser storage…`
         this.version = meta.version
         const bytes = new Uint8Array(await jar.arrayBuffer())
-        this.install(bytes, meta.version)
+        this.install(new ZipReader(bytes), meta.version, bytes.byteLength, {
+          kind: meta.sourceKind ?? 'download',
+          name: meta.sourceName ?? `Minecraft ${meta.version} client jar`,
+        })
+        this.syncProjectVersion()
       } catch (error) {
         this.status = 'idle'
         this.error = errorMessage(error)
@@ -736,6 +939,7 @@ export const useAssetsStore = defineStore('assets', {
       const version = this.installedVersion ?? this.version
       try {
         await idbDelete(jarKey(version))
+        await idbDelete(folderKey(version))
         await idbDelete(META_KEY)
       } catch {
         // Ignore storage failures.
@@ -745,10 +949,13 @@ export const useAssetsStore = defineStore('assets', {
       this.items = []
       this.installedVersion = null
       this.installedSize = 0
+      this.sourceName = null
+      this.sourceKind = null
       this.status = 'idle'
       this.progress = 0
       this.message = ''
       this.error = null
+      this.warning = null
       this.revision++
     },
   },
@@ -756,4 +963,21 @@ export const useAssetsStore = defineStore('assets', {
 
 function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function detectClientVersion(reader: AssetReader): string | null {
+  try {
+    if (!reader.has('version.json')) return null
+    const data = reader.readJSON<{ id?: unknown }>('version.json')
+    if (typeof data.id !== 'string') return null
+    return (SUPPORTED_VERSIONS as readonly string[]).includes(data.id) ? data.id : null
+  } catch {
+    return null
+  }
+}
+
+function isAssetFile(path: string): boolean {
+  if (!path.startsWith('assets/')) return false
+  const lower = path.toLowerCase()
+  return lower.endsWith('.json') || lower.endsWith('.png')
 }

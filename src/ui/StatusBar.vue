@@ -59,7 +59,7 @@ const selectionLabel = computed(() => {
       <button
         class="asset-pill"
         :class="{ ready: assets.ready, busy: assets.busy }"
-        :title="assets.ready ? 'Manage Minecraft assets' : 'Load official Minecraft assets'"
+        :title="assets.ready ? 'Manage Minecraft assets' : 'Load Minecraft assets from your files'"
         @click="assets.openDialog()"
       >
         <span class="asset-dot" />

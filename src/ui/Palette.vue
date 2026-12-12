@@ -177,7 +177,7 @@ function switchTab(next: Tab) {
       <span v-else>Textures will attach to the selected display.</span>
 
       <button v-if="!assets.ready" class="footer-assets" @click="assets.openDialog()">
-        Load official assets
+        Load Minecraft assets
       </button>
       <span v-else class="palette-hint">
         {{ assets.installedVersion }} · {{ assets.blockCount.toLocaleString() }} blocks

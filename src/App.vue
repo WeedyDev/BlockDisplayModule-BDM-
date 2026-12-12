@@ -120,7 +120,10 @@ function handleBeforeUnload() {
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('beforeunload', handleBeforeUnload)
-  void assets.restore()
+  void (async () => {
+    await assets.restore()
+    if (!assets.ready) assets.openDialog()
+  })()
 })
 
 onBeforeUnmount(() => {
